@@ -5,16 +5,28 @@ mod importar;
 
 use slint::{
     ComponentHandle, Image, Model, ModelRc, PhysicalPosition, Timer, TimerMode, VecModel,
-    winit_030::winit::platform::windows::WindowAttributesExtWindows,
+    platform::PointerEventButton,
+    winit_030::{
+        EventResult, WinitWindowAccessor,
+        winit::{
+            event::{ElementState, MouseButton, WindowEvent},
+            platform::windows::WindowAttributesExtWindows,
+        },
+    },
 };
-use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+    time::Duration,
+};
 use vitral_nucleo::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
+use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::HiDpi::GetDpiForSystem;
-use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{GUID, PCWSTR, w};
@@ -253,11 +265,13 @@ fn conectar(ui: &Principal, estado: &Comun) {
     ui.on_cerrar(|| {
         let _ = slint::quit_event_loop();
     });
-    ui.on_arrastrar(|| unsafe {
-        if let Some(v) = ventana() {
-            let _ = ReleaseCapture();
-            let _ = PostMessageW(Some(v), WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(0));
-        }
+    // `drag_window` devuelve el «soltar» a Slint; con WM_NCLBUTTONDOWN a mano se perdería
+    let de_arrastre = debil.clone();
+    ui.on_arrastrar(move || {
+        let ui = de_arrastre.unwrap();
+        ui.window().with_winit_window(|v| {
+            let _ = v.drag_window();
+        });
     });
 
     macro_rules! al {
@@ -387,6 +401,40 @@ fn conectar(ui: &Principal, estado: &Comun) {
     });
 }
 
+/// Con control remoto puede llegar una pulsación sin su movimiento previo, y Slint la pondría donde
+/// vio el cursor por última vez. En ese caso se usa la posición real.
+fn seguir_cursor(ui: &Principal) {
+    let visto = Cell::new((-1.0, -1.0));
+    ui.window().on_winit_window_event(move |v, e| {
+        let (estado, boton) = match e {
+            WindowEvent::CursorMoved { position, .. } => {
+                visto.set((position.x, position.y));
+                return EventResult::Propagate;
+            }
+            WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => (*state, PointerEventButton::Left),
+            _ => return EventResult::Propagate,
+        };
+        let mut p = POINT::default();
+        unsafe {
+            let Some(h) = ventana() else { return EventResult::Propagate };
+            if GetCursorPos(&mut p).is_err() || !ScreenToClient(h, &mut p).as_bool() {
+                return EventResult::Propagate;
+            }
+        }
+        let (x, y) = visto.get();
+        if (x - p.x as f64).abs() < 3.0 && (y - p.y as f64).abs() < 3.0 {
+            return EventResult::Propagate;
+        }
+        let position = slint::PhysicalPosition::new(p.x, p.y).to_logical(v.scale_factor());
+        v.dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
+        v.dispatch_event(match estado {
+            ElementState::Pressed => slint::platform::WindowEvent::PointerPressed { position, button: boton },
+            ElementState::Released => slint::platform::WindowEvent::PointerReleased { position, button: boton },
+        });
+        EventResult::PreventDefault
+    });
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let args: Vec<String> = std::env::args().collect();
     let pide = |p: &str| args.iter().any(|a| a == p);
@@ -432,13 +480,18 @@ fn main() -> Result<(), slint::PlatformError> {
     conectar(&ui, &estado);
     ui.window().set_position(sitio_en_pantalla(alto(pagina)));
     ui.show()?;
+    seguir_cursor(&ui);
 
-    let al_abrir = Timer::default();
-    al_abrir.start(TimerMode::SingleShot, Duration::ZERO, || unsafe {
-        if let Some(v) = ventana() {
-            let c = DWMWCP_ROUND;
-            let _ = DwmSetWindowAttribute(v, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const c).cast(), 4);
-            let _ = SetForegroundWindow(v);
+    // La ventana de Windows no existe hasta que arranca el bucle
+    let al_abrir = Rc::new(Timer::default());
+    let propio = Rc::downgrade(&al_abrir);
+    al_abrir.start(TimerMode::Repeated, Duration::from_millis(10), move || unsafe {
+        let Some(v) = ventana() else { return };
+        let c = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(v, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const c).cast(), 4);
+        let _ = SetForegroundWindow(v);
+        if let Some(t) = propio.upgrade() {
+            t.stop();
         }
     });
     // Lo que se cambie desde el escritorio (arrastrar, menús) se ve aquí enseguida
