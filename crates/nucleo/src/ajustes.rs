@@ -65,7 +65,7 @@ impl Ajustes {
     }
 }
 
-pub(crate) fn leer_toml<T: DeserializeOwned + Default>(carpeta: &Path, nombre: &str) -> (T, Option<PathBuf>) {
+pub fn leer_toml<T: DeserializeOwned + Default>(carpeta: &Path, nombre: &str) -> (T, Option<PathBuf>) {
     let ruta = carpeta.join(format!("{nombre}.toml"));
     let Ok(bytes) = fs::read(&ruta) else { return Default::default() };
     match std::str::from_utf8(&bytes).ok().and_then(|t| toml::from_str(t).ok()) {
@@ -79,7 +79,7 @@ pub(crate) fn leer_toml<T: DeserializeOwned + Default>(carpeta: &Path, nombre: &
 }
 
 /// Escribe aparte y renombra, para no dejar nunca un archivo a medias.
-pub(crate) fn guardar_toml<T: Serialize>(carpeta: &Path, nombre: &str, valor: &T) -> io::Result<()> {
+pub fn guardar_toml<T: Serialize>(carpeta: &Path, nombre: &str, valor: &T) -> io::Result<()> {
     fs::create_dir_all(carpeta)?;
     let texto = toml::to_string(valor).map_err(io::Error::other)?;
     let nuevo = carpeta.join(format!("{nombre}.{}.nuevo", std::process::id()));

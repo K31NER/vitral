@@ -8,7 +8,7 @@ mod mascota;
 mod momento;
 mod zonas;
 
-pub use ajustes::Ajustes;
+pub use ajustes::{Ajustes, guardar_toml, leer_toml};
 pub use escena::*;
 pub use estilos::grupo::{componer_abierto, componer_grupo, junto_a};
 pub use estilos::{Estilo, Opciones, componer};
