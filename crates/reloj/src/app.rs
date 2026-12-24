@@ -581,7 +581,12 @@ fn abrir_carpeta(nombre: &str) {
     if !ruta.is_dir() {
         return aviso(&format!("«{nombre}» ya no está en el escritorio."));
     }
-    unsafe { ShellExecuteW(None, w!("explore"), &HSTRING::from(ruta.as_path()), None, None, SW_SHOWNORMAL) };
+    // En otro proceso: ShellExecute deja cargados unos 6 MB de bibliotecas del Explorador
+    let abierta =
+        std::env::current_exe().and_then(|yo| std::process::Command::new(yo).arg("--abrir").arg(&ruta).spawn());
+    if abierta.is_err() {
+        aviso(&format!("No se ha podido abrir «{nombre}»."));
+    }
 }
 
 fn cerrar_abierto() {
