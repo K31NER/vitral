@@ -78,21 +78,43 @@ pub fn leer() -> Result<Vec<Icono>> {
 /// Devuelve si ya no queda ninguno por aparecer.
 pub fn volver(sitios: &[(String, (i32, i32))]) -> Result<bool> {
     let (v, _) = vista()?;
-    let actuales = leer()?;
-    let mut vistos = 0;
-    let mut error = None;
-    recorrer(&v, |id, ruta, p| {
-        let Some((_, s)) = sitios.iter().find(|(n, _)| Path::new(&ruta).file_name().is_some_and(|r| r == n.as_str()))
-        else {
-            return;
-        };
-        vistos += 1;
-        if (p.x, p.y) != *s && !actuales.iter().any(|a| a.posicion == *s) {
-            let q = POINT { x: s.0, y: s.1 };
-            error = unsafe { v.SelectAndPositionItems(1, &id, Some(&q), SVSI_POSITIONITEM.0 as u32) }.err();
-        }
+    let sitio_de = |ruta: &str| {
+        let n = Path::new(ruta).file_name()?.to_str()?;
+        sitios.iter().find(|(s, _)| s == n).map(|(_, p)| *p)
+    };
+    let (mut suyos, mut ajenos) = (vec![], vec![]);
+    recorrer(&v, |id, ruta, p| match sitio_de(&ruta) {
+        Some(s) => suyos.push((unsafe { ILClone(id) }, (p.x, p.y), s)),
+        None => ajenos.push((p.x, p.y)),
     })?;
-    error.map_or(Ok(vistos >= sitios.len()), Err)
+    let vistos = suyos.len();
+    // Todas a la vez: una puede estar ahora en el hueco de otra
+    let (ids, puntos): (Vec<*const ITEMIDLIST>, Vec<POINT>) = suyos
+        .iter()
+        .filter(|(_, p, s)| p != s && !ajenos.contains(s))
+        .map(|(id, _, s)| (*id as *const _, POINT { x: s.0, y: s.1 }))
+        .unzip();
+    let r = if ids.is_empty() {
+        Ok(())
+    } else {
+        let n = ids.len() as u32;
+        unsafe { v.SelectAndPositionItems(n, ids.as_ptr(), Some(puntos.as_ptr()), SVSI_POSITIONITEM.0 as u32) }
+    };
+    suyos.iter().for_each(|(id, ..)| unsafe { ILFree(Some(*id as *const _)) });
+    r.map(|_| vistos >= sitios.len())
+}
+
+/// Como `volver`, dando tiempo a que el Explorador enseñe las carpetas.
+pub fn volver_con_calma(sitios: &[(String, (i32, i32))]) {
+    if sitios.is_empty() {
+        return;
+    }
+    for _ in 0..12 {
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        if volver(sitios).unwrap_or(true) {
+            break;
+        }
+    }
 }
 
 /// Pide al escritorio que vuelva a leer qué carpetas se ven.

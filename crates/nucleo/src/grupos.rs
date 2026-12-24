@@ -1,4 +1,4 @@
-use crate::ajustes::{guardar_toml, leer_toml};
+use crate::ajustes::{candado, guardar_toml, leer_toml};
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path, path::PathBuf};
 
@@ -68,6 +68,14 @@ impl Grupos {
     }
     pub fn guardar(&self, carpeta: &Path) -> io::Result<()> {
         guardar_toml(carpeta, "grupos", self)
+    }
+    /// Como `Ajustes::cambiar`.
+    pub fn cambiar(carpeta: &Path, f: impl FnOnce(&mut Grupos)) -> io::Result<(Grupos, Option<PathBuf>)> {
+        let _candado = candado(carpeta)?;
+        let (mut g, roto) = Grupos::leer(carpeta)?;
+        f(&mut g);
+        g.guardar(carpeta)?;
+        Ok((g, roto))
     }
     pub fn de(&self, id: u32) -> Option<&Grupo> {
         self.grupos.iter().find(|g| g.id == id)

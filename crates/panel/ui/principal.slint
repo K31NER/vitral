@@ -8,7 +8,7 @@ export struct Carpeta { nombre: string, dentro: bool, otro: string }
 
 export component Principal inherits Window {
     title: "Panel de Vitral";
-    icon: @image-url("../../../logo/iconos/pincel.svg");
+    icon: @image-url("../../../assets/pincel.svg");
     no-frame: true;
     background: Tema.fondo;
     default-font-family: "Segoe UI Variable Text";
@@ -18,7 +18,7 @@ export component Principal inherits Window {
 
     // inicio, reloj, grupos, grupo
     in-out property <string> pagina: "inicio";
-    in property <image> icono: @image-url("../../../logo/iconos/pincel.svg");
+    in property <image> icono: @image-url("../../../assets/pincel.svg");
 
     in property <image> muestra;
     in property <image> muestra-mascota;
@@ -323,6 +323,7 @@ export component Principal inherits Window {
                         }
                     }
                 }
+                if root.mensaje != "": Texto { text: root.mensaje; color: Tema.tenue; font-size: 12px; wrap: word-wrap; }
                 HorizontalLayout { alignment: end; Boton { texto: "Nuevo grupo"; pulsado => { root.nuevo-grupo(); } } }
             }
 
@@ -368,6 +369,7 @@ export component Principal inherits Window {
                         if root.carpetas.length == 0: Texto { text: "No hay carpetas en tu escritorio."; color: Tema.tenue; }
                     }
                 }
+                if root.mensaje != "": Texto { text: root.mensaje; color: Tema.tenue; font-size: 12px; wrap: word-wrap; }
                 Texto {
                     text: "Mientras estén agrupadas tampoco salen al abrir «Escritorio» en el Explorador. Vuelven al deshacer el grupo o salir de Vitral.";
                     color: Tema.tenue; font-size: 12px; wrap: word-wrap;

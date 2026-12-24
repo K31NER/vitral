@@ -77,3 +77,24 @@ fn si_no_se_puede_leer_es_un_error_y_no_valores_vacios() {
     std::fs::create_dir_all(d.join("ajustes.toml")).unwrap();
     assert!(Ajustes::leer(&d).is_err());
 }
+
+#[test]
+fn dos_a_la_vez_no_se_pisan() {
+    let d = std::env::temp_dir().join(format!("vitral-a-la-vez-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    let hilos: Vec<_> = (0..4)
+        .map(|h| {
+            let d = d.clone();
+            std::thread::spawn(move || {
+                for i in 0..15 {
+                    vitral_nucleo::Grupos::cambiar(&d, |g| {
+                        g.crear(&format!("{h}-{i}"), &[]);
+                    })
+                    .unwrap();
+                }
+            })
+        })
+        .collect();
+    hilos.into_iter().for_each(|h| h.join().unwrap());
+    assert_eq!(vitral_nucleo::Grupos::leer(&d).unwrap().0.grupos.len(), 60);
+}

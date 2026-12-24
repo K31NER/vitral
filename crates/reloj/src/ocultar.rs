@@ -25,6 +25,8 @@ struct Oculta {
     posicion: Option<(i32, i32)>,
     /// Ruta completa al ocultarla, por si después cambia de sitio el Escritorio.
     ruta: String,
+    /// Se quitó del grupo sin que apareciera la carpeta.
+    suelta: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -33,12 +35,22 @@ struct Registro {
     ocultas: Vec<Oculta>,
 }
 
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct Sitios {
+    sitios: Vec<(String, (i32, i32))>,
+}
+
 #[derive(Default, Debug)]
 pub struct Cambio {
     pub cambios: usize,
     /// Carpetas que vuelven a verse y dónde estaba su icono.
     pub mostradas: Vec<(String, (i32, i32))>,
     pub fallos: Vec<String>,
+    /// Nombres que ya no son la carpeta que se agrupó: la han renombrado o hay otra en su lugar.
+    pub fuera: Vec<String>,
+    /// Dónde ha quedado el registro si estaba dañado.
+    pub roto: Option<PathBuf>,
 }
 
 fn atributos(r: &Path) -> Option<u32> {
@@ -87,7 +99,7 @@ pub fn aplicar(
     posicion: impl Fn(&str) -> Option<(i32, i32)>,
 ) -> Cambio {
     let mut c = Cambio::default();
-    let Ok((mut reg, _)) = leer_toml::<Registro>(datos, "ocultas") else {
+    let Ok((mut reg, roto)) = leer_toml::<Registro>(datos, "ocultas") else {
         // Sin saber qué hay apuntado no se toca nada
         c.fallos = if deseadas.is_empty() { conocidas.to_vec() } else { deseadas.to_vec() };
         if c.fallos.is_empty() {
@@ -95,18 +107,35 @@ pub fn aplicar(
         }
         return c;
     };
-    let habia = reg.ocultas.len();
+    c.roto = roto;
+    let mut cambiado = false;
     let deseada = |n: &str| deseadas.iter().any(|d| d.to_lowercase() == n.to_lowercase());
 
-    reg.ocultas.retain(|o| {
+    let habia = reg.ocultas.len();
+    reg.ocultas.retain_mut(|o| {
         // Que no aparezca no significa que se haya borrado: se conserva el apunte, salvo que haya que
         // apuntar otra carpeta con ese nombre
         let Some(r) = buscar(escritorio, o) else {
-            return !(deseada(&o.nombre) && atributos(&escritorio.join(&o.nombre)).is_some());
+            if !deseada(&o.nombre) {
+                cambiado |= !o.suelta;
+                o.suelta = true;
+                return true;
+            }
+            if atributos(&escritorio.join(&o.nombre)).is_none() {
+                return true;
+            }
+            // Hay otra carpeta con ese nombre: solo entra si la persona la ha elegido después
+            if !o.suelta {
+                c.fuera.push(o.nombre.clone());
+            }
+            return false;
         };
         let nombre = r.file_name().unwrap_or_default().to_string_lossy().into_owned();
         if deseada(&nombre) && r.parent() == Some(escritorio) {
             return true;
+        }
+        if deseada(&o.nombre) && nombre.to_lowercase() != o.nombre.to_lowercase() {
+            c.fuera.push(o.nombre.clone());
         }
         if !marcar(&r, o.antes) {
             c.fallos.push(nombre);
@@ -129,7 +158,8 @@ pub fn aplicar(
     }
 
     let mut nuevas = Vec::new();
-    for n in deseadas {
+    let fuera = c.fuera.clone();
+    for n in deseadas.iter().filter(|n| !fuera.iter().any(|f| f.to_lowercase() == n.to_lowercase())) {
         let r = escritorio.join(n);
         let Some(a) = atributos(&r) else { continue };
         if reg.ocultas.iter().any(|o| o.nombre.to_lowercase() == n.to_lowercase()) {
@@ -147,10 +177,11 @@ pub fn aplicar(
             id,
             posicion: posicion(n),
             ruta: r.to_string_lossy().into_owned(),
+            suelta: false,
         });
     }
     if nuevas.is_empty() {
-        if reg.ocultas.len() != habia {
+        if cambiado || reg.ocultas.len() != habia {
             let _ = guardar_toml(datos, "ocultas", &reg);
         }
         return c;
@@ -170,6 +201,20 @@ pub fn aplicar(
         }
     }
     c
+}
+
+/// Deja apuntado dónde estaban los iconos, para devolverlos la próxima vez que se abra Vitral.
+pub fn apuntar_sitios(datos: &Path, sitios: &[(String, (i32, i32))]) {
+    if !sitios.is_empty() {
+        let _ = guardar_toml(datos, "sitios", &Sitios { sitios: sitios.to_vec() });
+    }
+}
+
+/// Los apuntados al apagar; solo se entregan una vez.
+pub fn recoger_sitios(datos: &Path) -> Vec<(String, (i32, i32))> {
+    let s = leer_toml::<Sitios>(datos, "sitios").map(|(s, _)| s.sitios).unwrap_or_default();
+    let _ = fs::remove_file(datos.join("sitios.toml"));
+    s
 }
 
 #[cfg(test)]
@@ -322,5 +367,57 @@ mod pruebas {
         assert_eq!(aplicar(&e, &d, &[], &v(&["uno"]), |_| None).fallos.len(), 1, "no puede decir que todo fue bien");
         drop(f);
         assert_eq!(fs::read(d.join("ocultas.toml")).unwrap(), antes);
+    }
+
+    #[test]
+    fn otra_carpeta_con_el_nombre_antiguo_no_entra() {
+        let (e, d) = sitio("nombre-viejo", &["uno"]);
+        aplicar(&e, &d, &v(&["uno"]), &[], |_| None);
+        fs::rename(e.join("uno"), e.join("mi proyecto")).unwrap();
+        fs::create_dir(e.join("uno")).unwrap();
+        let c = aplicar(&e, &d, &v(&["uno"]), &v(&["uno"]), |_| None);
+        assert_eq!(c.fuera, ["uno"]);
+        assert_eq!((bits(&e.join("uno")), bits(&e.join("mi proyecto"))), (0, 0));
+    }
+
+    #[test]
+    fn borrada_y_creada_de_nuevo_no_entra_salvo_que_se_elija() {
+        let (e, d) = sitio("nueva", &["uno"]);
+        aplicar(&e, &d, &v(&["uno"]), &[], |_| None);
+        fs::rename(e.join("uno"), e.with_file_name("lejos")).unwrap();
+        fs::create_dir(e.join("uno")).unwrap();
+        assert_eq!(aplicar(&e, &d, &v(&["uno"]), &[], |_| None).fuera, ["uno"]);
+        assert_eq!(bits(&e.join("uno")), 0);
+        aplicar(&e, &d, &v(&["uno"]), &[], |_| None); // la persona la elige en el panel
+        assert_eq!(bits(&e.join("uno")), 6);
+    }
+
+    #[test]
+    fn elegirla_tras_haberla_sacado_del_grupo() {
+        let (e, d) = sitio("reelegida", &["uno"]);
+        aplicar(&e, &d, &v(&["uno"]), &[], |_| None);
+        fs::rename(e.join("uno"), e.with_file_name("lejos")).unwrap();
+        aplicar(&e, &d, &[], &[], |_| None);
+        fs::create_dir(e.join("uno")).unwrap();
+        let c = aplicar(&e, &d, &v(&["uno"]), &[], |_| None);
+        assert!(c.fuera.is_empty());
+        assert_eq!(bits(&e.join("uno")), 6);
+    }
+
+    #[test]
+    fn avisa_si_el_registro_estaba_roto() {
+        let (e, d) = sitio("registro-roto", &["uno"]);
+        fs::create_dir_all(&d).unwrap();
+        fs::write(d.join("ocultas.toml"), "]]").unwrap();
+        assert!(aplicar(&e, &d, &v(&["uno"]), &[], |_| None).roto.is_some());
+    }
+
+    #[test]
+    fn los_sitios_se_recogen_una_vez() {
+        let (_, d) = sitio("sitios", &[]);
+        let s = vec![("uno".to_string(), (302, 124))];
+        apuntar_sitios(&d, &s);
+        assert_eq!(recoger_sitios(&d), s);
+        assert!(recoger_sitios(&d).is_empty());
     }
 }

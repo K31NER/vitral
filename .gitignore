@@ -4,3 +4,9 @@ target/
 # Trabajo temporal
 .superpowers/
 *.log
+
+# Material de desarrollo, solo en local
+/demo/
+/docs/
+/logo/
+/pruebas/

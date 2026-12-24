@@ -45,6 +45,8 @@ struct Estado {
     grupos: Grupos,
     grupo: u32,
     aviso: Timer,
+    /// Mensaje para enseñar la próxima vez que se repinte.
+    pendiente: Cell<Option<String>>,
 }
 type Comun = Rc<RefCell<Estado>>;
 
@@ -93,28 +95,42 @@ fn poner<T: Clone + PartialEq + 'static>(actual: ModelRc<T>, nuevas: Vec<T>, cam
 }
 
 impl Estado {
-    fn releer(&mut self) {
-        if let Ok((a, _)) = Ajustes::leer(&self.datos) {
-            self.ajustes = a;
+    fn anotar(&self, roto: Option<PathBuf>) {
+        if let Some(r) = roto {
+            let nombre = r.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            self.pendiente.set(Some(format!("Un archivo de ajustes estaba dañado. Se guardó como {nombre}.")));
         }
-        if let Ok((g, _)) = Grupos::leer(&self.datos) {
+    }
+    fn releer(&mut self) {
+        if let Ok((a, roto)) = Ajustes::leer(&self.datos) {
+            self.ajustes = a;
+            self.anotar(roto);
+        }
+        if let Ok((g, roto)) = Grupos::leer(&self.datos) {
             self.grupos = g;
+            self.anotar(roto);
         }
     }
     /// El reloj también escribe estos archivos: se parte siempre de lo último guardado.
     fn cambiar_ajustes(&mut self, f: impl FnOnce(&mut Ajustes)) {
-        let Ok((a, _)) = Ajustes::leer(&self.datos) else { return };
-        self.ajustes = a;
-        f(&mut self.ajustes);
-        let _ = self.ajustes.guardar(&self.datos);
-        avisar(MSJ_RELEER);
+        match Ajustes::cambiar(&self.datos, f) {
+            Ok((a, roto)) => {
+                self.ajustes = a;
+                self.anotar(roto);
+                avisar(MSJ_RELEER);
+            }
+            Err(_) => self.pendiente.set(Some("No se ha podido guardar el cambio.".into())),
+        }
     }
     fn cambiar_grupos(&mut self, f: impl FnOnce(&mut Grupos)) {
-        let Ok((g, _)) = Grupos::leer(&self.datos) else { return };
-        self.grupos = g;
-        f(&mut self.grupos);
-        let _ = self.grupos.guardar(&self.datos);
-        avisar(MSJ_RELEER);
+        match Grupos::cambiar(&self.datos, f) {
+            Ok((g, roto)) => {
+                self.grupos = g;
+                self.anotar(roto);
+                avisar(MSJ_RELEER);
+            }
+            Err(_) => self.pendiente.set(Some("No se ha podido guardar el cambio.".into())),
+        }
     }
 
     /// Carpetas del escritorio: las visibles y las que ya están en un grupo.
@@ -147,6 +163,9 @@ impl Estado {
     }
 
     fn mostrar(&self, ui: &Principal) {
+        if let Some(t) = self.pendiente.take() {
+            ui.set_mensaje(t.into());
+        }
         let a = &self.ajustes;
         let m = ahora();
         let propia = imagen_mascota(&a.mascota, m.actividad().into(), &self.datos);
@@ -471,6 +490,7 @@ fn main() -> Result<(), slint::PlatformError> {
         grupos: Grupos::default(),
         grupo: 0,
         aviso: Timer::default(),
+        pendiente: Cell::new(None),
     }));
     let ui = Principal::new()?;
     let pagina = if pide("--reloj") {

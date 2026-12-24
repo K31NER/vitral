@@ -20,7 +20,7 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
 use windows::Win32::Graphics::Gdi::ScreenToClient;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::UI::HiDpi::GetDpiForSystem;
+use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -108,6 +108,10 @@ struct App {
     fondo: Option<String>,
     fondo_fecha: Option<SystemTime>,
     dibujos: isize,
+    /// Carpetas agrupadas que no están en el escritorio.
+    faltan: usize,
+    /// Archivo dañado del que falta avisar.
+    roto: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy)]
@@ -129,6 +133,11 @@ thread_local! {
 /// Usa la aplicación; si ya está en uso (un mensaje que entra a mitad de otro) devuelve `None`.
 fn con<T>(f: impl FnOnce(&mut App) -> T) -> Option<T> {
     APP.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f))
+}
+
+/// Si entra un mensaje mientras se espera al Explorador, a mitad de otro.
+fn ocupada() -> bool {
+    APP.with(|a| a.try_borrow_mut().is_err())
 }
 
 /// La ventana de los iconos: normalmente en `Progman`; en Windows 11 anteriores a 24H2, con un fondo
@@ -210,7 +219,9 @@ fn carpeta_config_we() -> Option<PathBuf> {
 impl App {
     /// Píxeles por unidad de la demo, que se dibujó en una pantalla al 125 %.
     fn escala(&self, que: Que) -> f32 {
-        let puntos = unsafe { GetDpiForSystem() } as f32 / 120.0;
+        // La del escritorio y no la del sistema, que no cambia hasta cerrar la sesión
+        let puntos = vista_iconos().map_or(0, |v| unsafe { GetDpiForWindow(v) });
+        let puntos = if puntos == 0 { unsafe { GetDpiForSystem() } } else { puntos } as f32 / 120.0;
         match que {
             Que::Reloj => puntos * self.ajustes.tamano as f32 / 100.0,
             Que::Grupo(_) => puntos,
@@ -234,6 +245,10 @@ impl App {
     /// Las que se borraron o renombraron fuera de Vitral no salen.
     fn existentes(&self, g: &Grupo) -> Vec<String> {
         g.carpetas.iter().filter(|c| self.escritorio.join(c).is_dir()).cloned().collect()
+    }
+
+    fn contar_faltan(&self) -> usize {
+        self.grupos.grupos.iter().map(|g| g.carpetas.len() - self.existentes(g).len()).sum()
     }
 
     fn widget(&mut self, v: HWND) -> Option<&mut Widget> {
@@ -305,16 +320,16 @@ impl App {
 
     fn guardar_ajustes(&mut self, cambio: impl FnOnce(&mut Ajustes)) {
         // El panel también escribe este archivo: se parte siempre de lo último
-        let Ok((a, _)) = Ajustes::leer(&self.datos) else { return };
-        self.ajustes = a;
-        cambio(&mut self.ajustes);
-        let _ = self.ajustes.guardar(&self.datos);
+        if let Ok((a, roto)) = Ajustes::cambiar(&self.datos, cambio) {
+            self.ajustes = a;
+            self.roto = roto.or(self.roto.take());
+        }
     }
     fn guardar_grupos(&mut self, cambio: impl FnOnce(&mut Grupos)) {
-        let Ok((g, _)) = Grupos::leer(&self.datos) else { return };
-        self.grupos = g;
-        cambio(&mut self.grupos);
-        let _ = self.grupos.guardar(&self.datos);
+        if let Ok((g, roto)) = Grupos::cambiar(&self.datos, cambio) {
+            self.grupos = g;
+            self.roto = roto.or(self.roto.take());
+        }
     }
 
     fn posicion_guardada(&self, que: Que) -> Option<(f32, f32)> {
@@ -523,14 +538,23 @@ fn poner_carpetas(agrupar: bool) -> ocultar::Cambio {
     if c.cambios > 0 {
         iconos::refrescar(&escritorio);
     }
-    if !c.mostradas.is_empty() {
-        for _ in 0..12 {
-            std::thread::sleep(std::time::Duration::from_millis(150));
-            if iconos::volver(&c.mostradas).unwrap_or(true) {
-                break;
-            }
-        }
+    iconos::volver_con_calma(&c.mostradas);
+    if !c.fuera.is_empty() {
+        let fuera: Vec<String> = c.fuera.iter().map(|n| n.to_lowercase()).collect();
+        con(|a| {
+            a.guardar_grupos(|g| {
+                for g in &mut g.grupos {
+                    g.carpetas.retain(|n| !fuera.contains(&n.to_lowercase()));
+                }
+            })
+        });
     }
+    con(|a| {
+        a.faltan = a.contar_faltan();
+        if c.roto.is_some() {
+            a.roto = c.roto.clone();
+        }
+    });
     c
 }
 
@@ -540,23 +564,33 @@ pub fn mostrar_todo(escritorio: &Path, datos: &Path) -> bool {
     let todas = grupos.as_ref().map(|g| agrupadas(&g.0)).unwrap_or_default();
     let c = ocultar::aplicar(escritorio, datos, &[], &todas, |_| None);
     iconos::refrescar(escritorio);
+    iconos::volver_con_calma(&c.mostradas);
     c.fallos.is_empty() && grupos.is_ok()
 }
 
 fn releer() {
     con(|a| {
-        if let Ok((x, _)) = Ajustes::leer(&a.datos) {
+        if let Ok((x, roto)) = Ajustes::leer(&a.datos) {
             a.ajustes = x;
+            a.roto = roto.or(a.roto.take());
         }
-        if let Ok((g, _)) = Grupos::leer(&a.datos) {
+        if let Ok((g, roto)) = Grupos::leer(&a.datos) {
             a.grupos = g;
+            a.roto = roto.or(a.roto.take());
         }
     });
     cerrar_abierto();
     let c = poner_carpetas(true);
     refrescar(false);
+    avisar_roto();
     if !c.fallos.is_empty() {
         aviso(&format!("No se han podido agrupar: {}", c.fallos.join(", ")));
+    }
+}
+
+fn avisar_roto() {
+    if let Some(Some(r)) = con(|a| a.roto.take()) {
+        aviso(&format!("Un archivo de ajustes estaba dañado. Se guardó como {}.", r.display()));
     }
 }
 
@@ -575,14 +609,17 @@ fn con_animaciones() -> bool {
 
 fn minuto(vigia: HWND) {
     programar_minuto(vigia);
-    let (mut otro_fondo, mut perdido) = (false, false);
+    let (mut otro_fondo, mut perdido, mut escala) = (false, false, false);
     con(|a| {
         otro_fondo = a.revisar_fondo();
-        perdido = a.widgets.iter().any(|w| unsafe { !IsWindow(Some(w.v)).as_bool() })
-            || a.grupos.grupos.iter().any(|g| a.existentes(g).len() != g.carpetas.len());
+        perdido = a.widgets.iter().any(|w| unsafe { !IsWindow(Some(w.v)).as_bool() }) || a.contar_faltan() != a.faltan;
+        escala = a.widgets.iter().any(|w| w.escala != a.escala(w.que));
     });
+    avisar_roto();
     if perdido {
         poner_carpetas(true);
+    }
+    if perdido || escala {
         refrescar(false);
     }
     let reloj = con(|a| {
@@ -1030,6 +1067,13 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
     thread_local!(static BARRA: u32 = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) });
     unsafe {
         match m {
+            // Lo que llega a mitad de otra cosa se deja para enseguida, no se pierde
+            WM_TIMER if ocupada() => {
+                SetTimer(Some(v), w.0, 50, None);
+            }
+            MSJ_RELEER | MSJ_SALIR | MSJ_PANEL | MSJ_SITIO | MSJ_BANDEJA | MSJ_CERRAR_ABIERTO if ocupada() => {
+                let _ = PostMessageW(Some(v), m, w, l);
+            }
             WM_TIMER => match w.0 {
                 T_MINUTO => minuto(v),
                 T_PASEO => paso_del_paseo(v),
@@ -1054,7 +1098,7 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
             MSJ_RELEER | MSJ_SALIR | MSJ_PANEL | MSJ_SITIO if InSendMessage().as_bool() => {
                 let _ = PostMessageW(Some(v), m, w, l);
             }
-            WM_DISPLAYCHANGE => {
+            WM_DISPLAYCHANGE | WM_DPICHANGED => {
                 SetTimer(Some(v), T_PANTALLA, 600, None);
             }
             WM_SETTINGCHANGE if w.0 == SPI_SETWORKAREA.0 as usize => {
@@ -1088,7 +1132,8 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
             WM_ENDSESSION if w.0 != 0 && !arranca_con_windows() => {
                 SALIENDO.set(true);
                 if let Some((e, d, t)) = con(|a| (a.escritorio.clone(), a.datos.clone(), agrupadas(&a.grupos))) {
-                    ocultar::aplicar(&e, &d, &[], &t, |_| None);
+                    let c = ocultar::aplicar(&e, &d, &[], &t, |_| None);
+                    ocultar::apuntar_sitios(&d, &c.mostradas);
                 }
                 PostQuitMessage(0);
             }
@@ -1136,17 +1181,21 @@ pub fn iniciar(escritorio: PathBuf, datos: PathBuf) -> Result<()> {
             fondo: None,
             fondo_fecha: None,
             dibujos: 0,
+            faltan: 0,
+            roto: roto.or(grupos_rotos),
         };
         app.revisar_fondo();
         APP.set(Some(app));
         let _ = Shell_NotifyIconW(NIM_ADD, &bandeja(vigia));
+        // Al apagar no dio tiempo a devolver los iconos a su sitio
+        if let Some(d) = con(|a| a.datos.clone()) {
+            iconos::volver_con_calma(&ocultar::recoger_sitios(&d));
+        }
         // Un archivo de grupos dañado no debe sacar al escritorio lo que estaba agrupado… ni perderlo: se muestra
         poner_carpetas(true);
         refrescar(false);
         programar_minuto(vigia);
-        if let Some(r) = roto.or(grupos_rotos) {
-            aviso(&format!("Un archivo de ajustes estaba dañado. Se guardó como {}.", r.display()));
-        }
+        avisar_roto();
         let mut m = MSG::default();
         while GetMessageW(&mut m, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&m);

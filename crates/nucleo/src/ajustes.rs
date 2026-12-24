@@ -56,6 +56,14 @@ impl Ajustes {
     pub fn guardar(&self, carpeta: &Path) -> io::Result<()> {
         guardar_toml(carpeta, "ajustes", self)
     }
+    /// Relee, cambia y guarda sin que el otro programa pueda colarse en medio.
+    pub fn cambiar(carpeta: &Path, f: impl FnOnce(&mut Ajustes)) -> io::Result<(Ajustes, Option<PathBuf>)> {
+        let _candado = candado(carpeta)?;
+        let (mut a, roto) = Ajustes::leer(carpeta)?;
+        f(&mut a);
+        a.guardar(carpeta)?;
+        Ok((a, roto))
+    }
     pub fn posicion(&self, fondo: Option<&str>) -> Option<(f32, f32)> {
         fondo.and_then(|f| self.posiciones.get(f).copied()).or(self.ultima)
     }
@@ -65,6 +73,14 @@ impl Ajustes {
             self.posiciones.insert(f.into(), sitio);
         }
     }
+}
+
+/// Reserva los archivos de ajustes hasta que se suelte. Lo respetan el reloj y el panel.
+pub(crate) fn candado(carpeta: &Path) -> io::Result<fs::File> {
+    fs::create_dir_all(carpeta)?;
+    let f = fs::OpenOptions::new().write(true).create(true).truncate(false).open(carpeta.join("vitral.lock"))?;
+    f.lock()?;
+    Ok(f)
 }
 
 pub fn leer_toml<T: DeserializeOwned + Default>(carpeta: &Path, nombre: &str) -> io::Result<(T, Option<PathBuf>)> {
