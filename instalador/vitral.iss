@@ -35,6 +35,9 @@ CloseApplications=no
 [Languages]
 Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
 
+[Tasks]
+Name: "escritorio"; Description: "{cm:CreateDesktopIcon}"
+
 [Files]
 Source: "{#Exe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\target\release\vitral-panel.exe"; DestDir: "{app}"; Flags: ignoreversion
@@ -42,6 +45,7 @@ Source: "..\target\LICENCIAS-DE-TERCEROS.txt"; DestDir: "{app}"; Flags: ignoreve
 
 [Icons]
 Name: "{autoprograms}\Vitral"; Filename: "{app}\vitral.exe"
+Name: "{autodesktop}\Vitral"; Filename: "{app}\vitral.exe"; Tasks: escritorio
 
 [Registry]
 ; La escribe el panel al activar «Iniciar con Windows»; al desinstalar se quita.

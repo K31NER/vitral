@@ -4,6 +4,7 @@ mod app;
 mod iconos;
 mod ocultar;
 mod pintor;
+mod sistema;
 mod tiempo;
 
 use std::path::PathBuf;
@@ -28,12 +29,20 @@ fn main() -> Result<()> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let mut args = std::env::args_os().skip(1);
-        if args.next().is_some_and(|a| a == "--abrir") {
-            let ruta = HSTRING::from(args.next().unwrap_or_default());
+        let orden = args.next().unwrap_or_default();
+        if orden == "--abrir" || orden == "--web" {
+            let dato = args.next().unwrap_or_default();
+            let (ruta, verbo) = if orden == "--web" {
+                // Solo un número de puerto: nunca una dirección que venga de fuera
+                let Some(p) = dato.to_str().and_then(|p| p.parse::<u16>().ok()) else { return Ok(()) };
+                (HSTRING::from(format!("http://localhost:{p}")), w!("open"))
+            } else {
+                (HSTRING::from(dato), w!("explore"))
+            };
             return ShellExecuteExW(&mut SHELLEXECUTEINFOW {
                 cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
                 fMask: SEE_MASK_NOASYNC,
-                lpVerb: w!("explore"),
+                lpVerb: verbo,
                 lpFile: PCWSTR(ruta.as_ptr()),
                 nShow: SW_SHOWNORMAL.0,
                 ..Default::default()

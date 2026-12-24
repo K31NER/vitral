@@ -15,6 +15,12 @@ export component Texto inherits Text {
     vertical-alignment: center;
 }
 
+// Icono de línea, centrado en su botón.
+export component Trazo inherits Path {
+    stroke-width: 1.6px;
+    stroke-line-cap: round;
+}
+
 // Base de todo lo que se pulsa: ratón, teclado y marco de foco.
 export component Pulsable inherits Rectangle {
     in property <string> etiqueta;
@@ -126,12 +132,15 @@ export component Miniatura inherits Pulsable {
 export component Campo inherits Rectangle {
     in property <string> valor;
     in property <string> etiqueta;
+    in property <int> largo: 24;
+    in property <bool> mal;
     callback cambiado(string);
+    callback soltado();
     height: 32px;
     border-radius: 7px;
     background: Tema.negro;
     border-width: 1px;
-    border-color: e.has-focus ? Tema.tinta : Tema.linea;
+    border-color: root.mal ? #ff6b61 : e.has-focus ? Tema.tinta : Tema.linea;
     changed valor => { if (!e.has-focus) { e.text = valor; } }
     init => { e.text = valor; }
     e := TextInput {
@@ -141,9 +150,181 @@ export component Campo inherits Rectangle {
         font-size: 13.5px;
         color: Tema.tinta;
         accessible-label: root.etiqueta;
+        changed has-focus => { if (!self.has-focus) { self.text = root.valor; root.soltado(); } }
         edited => {
-            if (self.text.character-count > 24) { self.text = root.valor; }
+            if (self.text.character-count > root.largo) { self.text = root.valor; }
             root.cambiado(self.text);
+        }
+    }
+}
+
+// Fila con los cinco colores, el personalizado y la vuelta al naranja.
+export component Colores inherits Rectangle {
+    in property <string> titulo;
+    in property <[color]> lista;
+    in property <color> elegido;
+    // Falso si cada widget tiene el suyo
+    in property <bool> hay: true;
+    property <bool> fijo: hay && (lista[0] == elegido || lista[1] == elegido || lista[2] == elegido || lista[3] == elegido || lista[4] == elegido);
+    callback pintar(color);
+    callback elegir();
+    height: 46px;
+    Rectangle { y: 0; height: 1px; background: Tema.linea; }
+    HorizontalLayout {
+        alignment: space-between;
+        VerticalLayout {
+            alignment: center;
+            Texto { text: root.titulo; }
+            if !root.hay || root.elegido != root.lista[0]: r := Pulsable {
+                height: 17px; width: rt.preferred-width; border-radius: 4px;
+                etiqueta: "Restablecer el color naranja";
+                pulsado => { root.pintar(root.lista[0]); }
+                rt := Texto { text: "Restablecer"; font-size: 12px; color: r.encima ? Tema.tinta : Tema.tenue; }
+                Rectangle { y: 15px; height: 1px; background: rt.color; }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 9px; padding-right: 2px;
+                for c[i] in root.lista: Pulsable {
+                    property <bool> este: root.hay && c == root.elegido;
+                    width: 21px; height: 21px; border-radius: 10.5px;
+                    background: c;
+                    etiqueta: ["Naranja", "Rojo", "Amarillo", "Hielo", "Blanco"][i];
+                    marcable: true; marcado: self.este;
+                    pulsado => { root.pintar(c); }
+                    if self.este: Rectangle { x: -3px; y: -3px; width: 27px; height: 27px; border-radius: 13.5px; border-width: 1.5px; border-color: white; }
+                }
+                Pulsable {
+                    property <bool> este: root.hay && !root.fijo;
+                    width: 21px; height: 21px; border-radius: 10.5px;
+                    background: @conic-gradient(#ff5555 0deg, #ffdd55 60deg, #55ee77 120deg, #55ddff 180deg, #7766ff 240deg, #ff55cc 300deg, #ff5555 360deg);
+                    etiqueta: "Color personalizado";
+                    marcable: true; marcado: self.este;
+                    pulsado => { root.elegir(); }
+                    Rectangle { width: 11px; height: 11px; border-radius: 5.5px; background: parent.este ? root.elegido : Tema.fondo; }
+                    if self.este: Rectangle { x: -3px; y: -3px; width: 27px; height: 27px; border-radius: 13.5px; border-width: 1.5px; border-color: white; }
+                }
+            }
+        }
+    }
+}
+
+// Cuadro de saturación y luz, barra de tono y código.
+export component Selector inherits Rectangle {
+    in property <string> titulo;
+    in property <string> codigo;
+    property <float> h; property <float> s; property <float> v;
+    out property <color> actual: hsv(h, s, v);
+    property <color> puro: hsv(h, 1, 1);
+    in-out property <bool> mal;
+    callback cambiado(color);
+    callback escrito(string);
+    callback cerrar();
+    public function poner(c: color) {
+        // Un gris no tiene tono: se conserva el que había
+        if (c.to-hsv().saturation > 0) { root.h = c.to-hsv().hue; }
+        root.s = c.to-hsv().saturation;
+        root.v = c.to-hsv().value;
+        root.mal = false;
+    }
+    function avisar() { root.mal = false; root.cambiado(root.actual); }
+    background: #2e2e31;
+    border-radius: 12px;
+    border-width: 1px; border-color: #ffffff2e;
+    drop-shadow-blur: 24px; drop-shadow-color: #000000a0;
+    height: 268px;
+    TouchArea { }
+    VerticalLayout {
+        padding: 12px; spacing: 11px;
+        HorizontalLayout {
+            alignment: space-between;
+            Texto { text: root.titulo; font-weight: 600; }
+            p := Pulsable {
+                width: 24px; height: 24px; border-radius: 6px;
+                background: self.encima ? #ffffff1f : transparent;
+                etiqueta: "Cerrar el selector de color";
+                pulsado => { root.cerrar(); }
+                Trazo { width: 8px; height: 8px; commands: "M0 0L10 10M10 0L0 10"; stroke: Tema.tinta; }
+            }
+        }
+        cuadro := Rectangle {
+            height: 126px; border-radius: 9px; clip: true;
+            background: @linear-gradient(90deg, white 0%, root.puro 100%);
+            accessible-role: slider;
+            accessible-label: "Intensidad y luz. Usa las flechas";
+            accessible-value: root.codigo;
+            Rectangle { background: @linear-gradient(180deg, transparent 0%, black 100%); border-radius: 9px; }
+            fc := FocusScope {
+                key-pressed(e) => {
+                    if (e.text == Key.LeftArrow) { root.s = max(0, root.s - 0.03); }
+                    else if (e.text == Key.RightArrow) { root.s = min(1, root.s + 0.03); }
+                    else if (e.text == Key.UpArrow) { root.v = min(1, root.v + 0.03); }
+                    else if (e.text == Key.DownArrow) { root.v = max(0, root.v - 0.03); }
+                    else { return reject; }
+                    root.avisar();
+                    accept
+                }
+            }
+            tc := TouchArea {
+                mouse-cursor: crosshair;
+                function poner() {
+                    root.s = max(0, min(1, self.mouse-x / self.width));
+                    root.v = 1 - max(0, min(1, self.mouse-y / self.height));
+                    root.avisar();
+                }
+                moved => { if (self.pressed) { self.poner(); } }
+                pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { fc.focus(); self.poner(); } }
+            }
+            Rectangle {
+                x: max(1px, min(parent.width - 19px, parent.width * root.s - 9px)); y: max(1px, min(parent.height - 19px, parent.height * (1 - root.v) - 9px));
+                width: 18px; height: 18px; border-radius: 9px;
+                border-width: 2.5px; border-color: white; background: root.actual;
+            }
+        }
+        tono := Rectangle {
+            height: 18px;
+            accessible-role: slider;
+            accessible-label: "Tono";
+            accessible-value: root.h;
+            Rectangle {
+                height: 11px; border-radius: 5.5px;
+                background: @linear-gradient(90deg, #f00 0%, #ff0 16.67%, #0f0 33.33%, #0ff 50%, #00f 66.67%, #f0f 83.33%, #f00 100%);
+            }
+            ft := FocusScope {
+                key-pressed(e) => {
+                    if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.h = max(0, root.h - 3); }
+                    else if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.h = min(359, root.h + 3); }
+                    else { return reject; }
+                    root.avisar();
+                    accept
+                }
+            }
+            tt := TouchArea {
+                mouse-cursor: pointer;
+                function poner() {
+                    root.h = 359 * max(0, min(1, (self.mouse-x - 9px) / (self.width - 18px)));
+                    root.avisar();
+                }
+                moved => { if (self.pressed) { self.poner(); } }
+                pointer-event(e) => { if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { ft.focus(); self.poner(); } }
+            }
+            Rectangle {
+                x: (parent.width - 18px) * root.h / 359;
+                width: 18px; height: 18px; border-radius: 9px;
+                border-width: 2.5px; border-color: white; background: root.puro;
+            }
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            Rectangle { width: 32px; border-radius: 8px; background: root.actual; }
+            Campo {
+                horizontal-stretch: 1;
+                valor: root.codigo; etiqueta: "Código del color"; largo: 7; mal: root.mal;
+                cambiado(t) => { root.escrito(t); }
+                soltado => { root.mal = false; }
+            }
         }
     }
 }

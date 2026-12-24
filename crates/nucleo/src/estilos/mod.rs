@@ -1,4 +1,4 @@
-use crate::{Alinear, Escena, Momento, Trazo};
+use crate::{Alinear, Color, Escena, Letra, Momento, Trazo};
 use serde::{Deserialize, Serialize};
 
 mod cifras;
@@ -8,6 +8,7 @@ mod orbita;
 mod paseo;
 mod pixel;
 mod ventana;
+pub mod widget;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -60,5 +61,6 @@ pub fn componer(e: Estilo, m: &Momento, o: &Opciones) -> Escena {
 const DERECHA: f32 = 1770.0;
 
 fn fecha(x: f32, y: f32, alto: f32, alinear: Alinear, texto: String) -> Trazo {
-    Trazo::Texto { x, y, alto, alinear, texto, ancho: 0.0 }
+    let color = Color::Fijo(crate::TEXTO << 8 | 0xff);
+    Trazo::Texto { x, y, alto, alinear, texto, ancho: 0.0, letra: Letra::Fina, color, tachado: false }
 }

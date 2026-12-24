@@ -105,6 +105,37 @@ pub fn importar(archivos: &[PathBuf], datos: &Path) -> Result<Importada, FaltaBa
     Ok(Importada { id, poses: listas.len(), descartados })
 }
 
+/// Cambia un dibujo de un set que ya existe. Si no se puede leer, se queda el que había.
+pub fn poner_dibujo(id: &str, pose: Pose, archivo: &Path, datos: &Path) -> io::Result<()> {
+    let c = propio(id, datos)?;
+    let dibujo = dibujar(archivo).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidData))?;
+    let ruta = |fin: &str| c.join(format!("{}.{fin}", pose.archivo()));
+    dibujo.save_png(ruta("png.nuevo")).map_err(io::Error::other)?;
+    if archivo != ruta("svg") {
+        fs::copy(archivo, ruta("svg"))?;
+    }
+    fs::rename(ruta("png.nuevo"), ruta("png"))
+}
+
+/// Vuelve al dibujo por defecto en ese horario.
+pub fn quitar_dibujo(id: &str, pose: Pose, datos: &Path) -> io::Result<()> {
+    let c = propio(id, datos)?;
+    if pose == Pose::Base {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    fs::remove_file(c.join(format!("{}.png", pose.archivo())))?;
+    let _ = fs::remove_file(c.join(format!("{}.svg", pose.archivo())));
+    Ok(())
+}
+
+/// Carpeta de un set propio.
+fn propio(id: &str, datos: &Path) -> io::Result<PathBuf> {
+    if !lista(datos).iter().any(|n| n == id) {
+        return Err(io::Error::from(io::ErrorKind::NotFound));
+    }
+    Ok(datos.join("mascotas").join(id))
+}
+
 /// Sets propios, por orden alfabético.
 pub fn lista(datos: &Path) -> Vec<String> {
     let mut v: Vec<String> = fs::read_dir(datos.join("mascotas"))
@@ -120,10 +151,7 @@ pub fn lista(datos: &Path) -> Vec<String> {
 
 /// Manda un set propio a la papelera. Claude no se puede quitar.
 pub fn quitar(id: &str, datos: &Path) -> io::Result<()> {
-    if !lista(datos).iter().any(|n| n == id) {
-        return Err(io::Error::from(io::ErrorKind::NotFound));
-    }
-    let ruta = datos.join("mascotas").join(id);
+    let ruta = propio(id, datos)?;
     let origen: Vec<u16> = ruta.as_os_str().encode_wide().chain([0, 0]).collect();
     let mut o = SHFILEOPSTRUCTW {
         wFunc: FO_DELETE,
@@ -226,6 +254,30 @@ mod pruebas {
             let m = importar(&a, &d).unwrap();
             let p = Pixmap::load_png(imagen_mascota(&m.id, Pose::Base, &d).unwrap()).unwrap();
             assert!(p.pixels().iter().all(|c| c.green() == 0), "se dibujó {h}");
+        }
+    }
+
+    #[test]
+    fn un_dibujo_por_horario() {
+        let azul = SVG.replace("#f00", "#00f");
+        let (a, d) = sitio("horario", &[("gato.svg", SVG), ("otro.svg", &azul), ("roto.svg", "<svg")]);
+        let id = importar(&a[..1], &d).unwrap().id;
+        let color = |p| {
+            let i = Pixmap::load_png(imagen_mascota(&id, p, &d).unwrap()).unwrap();
+            i.pixel(288, 445).map(|c| (c.red(), c.blue())).unwrap()
+        };
+        poner_dibujo(&id, Pose::Cafe, &a[1], &d).unwrap();
+        assert_eq!((color(Pose::Cafe), color(Pose::Come)), ((0, 255), (255, 0)));
+        assert!(poner_dibujo(&id, Pose::Cafe, &a[2], &d).is_err());
+        assert_eq!(color(Pose::Cafe), (0, 255));
+        quitar_dibujo(&id, Pose::Cafe, &d).unwrap();
+        assert_eq!(color(Pose::Cafe), (255, 0));
+        // El de por defecto se cambia, pero no se quita
+        assert!(quitar_dibujo(&id, Pose::Base, &d).is_err());
+        poner_dibujo(&id, Pose::Base, &a[1], &d).unwrap();
+        assert_eq!(color(Pose::Musica), (0, 255));
+        for id in ["claude", "", ".."] {
+            assert!(poner_dibujo(id, Pose::Base, &a[1], &d).is_err());
         }
     }
 

@@ -25,6 +25,8 @@ impl Rect {
 pub enum Color {
     Tinta,
     Detalle,
+    /// Claro u oscuro, el que mejor se lea encima del de detalle.
+    Sobre,
     /// 0xRRGGBBAA
     Fijo(u32),
 }
@@ -38,7 +40,44 @@ impl Color {
         match self {
             Color::Tinta => TINTA << 8 | 0xff,
             Color::Detalle => detalle << 8 | 0xff,
+            Color::Sobre if luz(detalle) > 0.18 => 0x14110fff,
+            Color::Sobre => 0xffffffff,
             Color::Fijo(c) => c,
+        }
+    }
+}
+
+/// Luminancia relativa, de 0 a 1.
+fn luz(c: u32) -> f32 {
+    let v = |d: u32| {
+        let v = (c >> d & 0xff) as f32 / 255.0;
+        if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+    };
+    0.2126 * v(16) + 0.7152 * v(8) + 0.0722 * v(0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Letra {
+    Fina,
+    Normal,
+    Semi,
+    Mono,
+    Nota,
+}
+
+impl Letra {
+    pub fn familia(self) -> &'static str {
+        match self {
+            Letra::Mono => "Consolas",
+            Letra::Nota => "Segoe Print",
+            _ => "Segoe UI Variable Text",
+        }
+    }
+    pub fn peso(self) -> i32 {
+        match self {
+            Letra::Fina => 300,
+            Letra::Semi => 600,
+            _ => 400,
         }
     }
 }
@@ -88,6 +127,9 @@ pub enum Trazo {
         alinear: Alinear,
         texto: String,
         ancho: f32,
+        letra: Letra,
+        color: Color,
+        tachado: bool,
     },
     /// Imagen número `cual` de las que lleve la ventana, girada `giro` grados desde el centro de su base.
     Imagen {
@@ -203,16 +245,27 @@ fn trazos_svg(s: &mut String, trazos: &[Trazo], detalle: u32) {
                     .collect();
                 write!(s, r#"<path d="{d}" {}/>"#, estilo(*relleno, *grosor, *color))
             }
-            Trazo::Texto { x, y, alto, alinear, texto, .. } => {
+            Trazo::Texto { x, y, alto, alinear, texto, ancho, letra, color, tachado } => {
                 let ancla = match alinear {
                     Alinear::Izquierda => "start",
                     Alinear::Centro => "middle",
                     Alinear::Derecha => "end",
                 };
+                // Aquí no se puede medir: se recorta a ojo
+                let caben = (ancho / (alto * 0.5)) as usize;
+                let texto = if *ancho > 0.0 && texto.chars().count() > caben + 1 {
+                    texto.chars().take(caben).collect::<String>() + "…"
+                } else {
+                    texto.clone()
+                };
+                let raya = if *tachado { r#" text-decoration="line-through""# } else { "" };
                 let texto = texto.replace('&', "&amp;").replace('<', "&lt;");
                 write!(
                     s,
-                    r##"<text x="{x}" y="{y}" font-size="{alto}" text-anchor="{ancla}" font-family="Segoe UI" fill="#{TEXTO:06x}">{texto}</text>"##
+                    r##"<text x="{x}" y="{y}" font-size="{alto}" text-anchor="{ancla}" font-family="{}" font-weight="{}"{raya} {}>{texto}</text>"##,
+                    if letra.familia().starts_with("Segoe UI") { "Segoe UI" } else { letra.familia() },
+                    letra.peso(),
+                    estilo(true, 0.0, *color)
                 )
             }
             // En las miniaturas del panel, una carpeta genérica

@@ -168,6 +168,9 @@ fn svg_completo() {
             alinear: Alinear::Centro,
             texto: "a<b&c".into(),
             ancho: 0.0,
+            letra: Letra::Fina,
+            color: Color::Tinta,
+            tachado: false,
         }],
         ..mal
     };

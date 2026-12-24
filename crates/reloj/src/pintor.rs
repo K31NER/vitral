@@ -1,6 +1,6 @@
 //! Pasa una escena a píxeles con Direct2D por software y la pone en una ventana transparente.
 use std::path::Path;
-use vitral_nucleo::{Alinear, Color, Escena, Paso, Rect, Trazo};
+use vitral_nucleo::{Alinear, Color, Escena, Letra, Paso, Rect, Trazo};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -244,9 +244,7 @@ impl Pintor {
                             d.DrawGeometry(&g, &b, *grosor, &self.redondo);
                         }
                     }
-                    Trazo::Texto { x, y, alto, alinear, texto, ancho } => {
-                        self.texto(*x, *y, *alto, *alinear, texto, *ancho)?
-                    }
+                    Trazo::Texto { .. } => self.texto(t, detalle)?,
                     Trazo::Imagen { r, giro, cual } => {
                         if let Some(Some(i)) = imagenes.get(*cual) {
                             let (px, py) = (r.x + r.w / 2.0, r.y + r.h);
@@ -307,12 +305,14 @@ impl Pintor {
         }
     }
 
-    unsafe fn texto(&self, x: f32, y: f32, alto: f32, alinear: Alinear, texto: &str, ancho: f32) -> Result<()> {
+    unsafe fn texto(&self, t: &Trazo, detalle: u32) -> Result<()> {
+        let Trazo::Texto { x, y, alto, alinear, texto, ancho, letra, color: tinta, tachado } = t else { return Ok(()) };
+        let (x, y, alto, ancho) = (*x, *y, *alto, *ancho);
         unsafe {
             let f = self.letras.CreateTextFormat(
-                w!("Segoe UI Variable Text"),
+                &HSTRING::from(letra.familia()),
                 None,
-                if ancho > 0.0 { DWRITE_FONT_WEIGHT_NORMAL } else { DWRITE_FONT_WEIGHT_LIGHT },
+                DWRITE_FONT_WEIGHT(letra.peso()),
                 DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL,
                 alto,
@@ -334,6 +334,9 @@ impl Pintor {
             }
             let u: Vec<u16> = texto.encode_utf16().collect();
             let l = self.letras.CreateTextLayout(&u, &f, w, alto * 2.0)?;
+            if *tachado {
+                l.SetStrikethrough(true, DWRITE_TEXT_RANGE { startPosition: 0, length: u.len() as u32 })?;
+            }
             let (mut m, mut n) = (DWRITE_LINE_METRICS::default(), 0);
             let _ = l.GetLineMetrics(Some(std::slice::from_mut(&mut m)), &mut n);
             let x0 = match alinear {
@@ -341,9 +344,10 @@ impl Pintor {
                 Alinear::Centro => x - w / 2.0,
                 Alinear::Derecha => x - w,
             };
-            let claro = if ancho > 0.0 { vitral_nucleo::TINTA } else { vitral_nucleo::TEXTO };
-            for (dy, c) in [(1.2, 0x000000a0), (0.0, claro << 8 | 0xff)] {
-                let b = self.destino.CreateSolidColorBrush(&color(Color::Fijo(c), 0), None)?;
+            // La sombra es para leer sobre el fondo de pantalla; ensucia los textos pequeños de color
+            let sombra = matches!(letra, Letra::Fina | Letra::Normal).then_some((1.2, Color::Fijo(0x000000a0)));
+            for (dy, c) in sombra.into_iter().chain([(0.0, *tinta)]) {
+                let b = self.destino.CreateSolidColorBrush(&color(c, detalle), None)?;
                 let o = punto(x0, y - m.baseline + dy);
                 self.destino.DrawTextLayout(o, &l, &b, D2D1_DRAW_TEXT_OPTIONS_NONE);
             }

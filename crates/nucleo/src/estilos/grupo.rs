@@ -1,5 +1,5 @@
 //! Los cuatro aspectos de un grupo de carpetas y la ventana que se abre al tocarlo.
-use crate::{Alinear, Color, Escena, EstiloGrupo, Rect, Trazo};
+use crate::{Alinear, Color, Escena, EstiloGrupo, Letra, Rect, Trazo};
 
 const ICONO: f32 = 60.0;
 const CELDA: (f32, f32) = (104.0, 100.0);
@@ -12,7 +12,17 @@ fn caja(r: Rect, radio: f32, trazos: &mut Vec<Trazo>) {
     trazos.push(Trazo::Rect { r: dentro, radio: radio - 1.0, color: FONDO });
 }
 fn texto(x: f32, y: f32, alto: f32, alinear: Alinear, ancho: f32, t: &str) -> Trazo {
-    Trazo::Texto { x, y, alto, alinear, texto: t.into(), ancho }
+    Trazo::Texto {
+        x,
+        y,
+        alto,
+        alinear,
+        texto: t.into(),
+        ancho,
+        letra: Letra::Normal,
+        color: Color::Tinta,
+        tachado: false,
+    }
 }
 fn imagen(x: f32, y: f32, lado: f32, cual: usize) -> Trazo {
     Trazo::Imagen { r: Rect::new(x, y, lado, lado), giro: 0.0, cual }

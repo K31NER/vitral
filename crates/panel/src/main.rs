@@ -36,6 +36,7 @@ slint::include_modules!();
 const TITULO: PCWSTR = w!("Panel de Vitral");
 const COLORES: [u32; 5] = [0xe07a55, 0xd8303c, 0xf2c14e, 0x8fc7e8, 0xf3f1ec];
 const MSJ_RELEER: u32 = WM_APP + 1;
+const PAGINAS: [&str; 3] = ["pendientes", "puertos", "equipo"];
 const MSJ_SITIO: u32 = WM_APP + 7;
 
 struct Estado {
@@ -43,6 +44,12 @@ struct Estado {
     escritorio: PathBuf,
     ajustes: Ajustes,
     grupos: Grupos,
+    otros: Widgets,
+    tareas: Vec<Tarea>,
+    /// El widget de la página abierta.
+    cual: Cual,
+    /// Color elegido que falta por guardar, con su destino.
+    color: Option<(String, u32)>,
     grupo: u32,
     aviso: Timer,
     /// Mensaje para enseñar la próxima vez que se repinte.
@@ -59,10 +66,31 @@ fn carpeta(id: &GUID) -> PathBuf {
     }
 }
 
+/// Para enseñar cada widget sin tener que preguntar a Windows.
+fn ejemplo(tareas: &[Tarea]) -> Datos {
+    let t = |texto: &str, hecha| Tarea { texto: texto.into(), hecha };
+    let p = |puerto, programa: &str, proyecto: &str| Puerto {
+        puerto,
+        programa: programa.into(),
+        proyecto: proyecto.into(),
+        cerrable: true,
+        ..Default::default()
+    };
+    let inventadas = [t("Revisar el informe", false), t("Llamar al banco", false), t("Regar las plantas", true)];
+    Datos {
+        tareas: if tareas.is_empty() { inventadas.into() } else { tareas.into() },
+        puertos: vec![p(5173, "node", "tienda"), p(8000, "python", "api"), p(5432, "postgres", "")],
+        equipo: Equipo { bateria: Some(76), memoria: 52, disco: 81 },
+    }
+}
+
 fn avisar(mensaje: u32) {
+    avisar_con(mensaje, 0)
+}
+fn avisar_con(mensaje: u32, dato: usize) {
     unsafe {
         if let Ok(v) = FindWindowW(w!("VitralVigia"), None) {
-            let _ = PostMessageW(Some(v), mensaje, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(Some(v), mensaje, WPARAM(dato), LPARAM(0));
         }
     }
 }
@@ -110,6 +138,36 @@ impl Estado {
             self.grupos = g;
             self.anotar(roto);
         }
+        if let Ok((w, roto)) = Widgets::leer(&self.datos) {
+            self.otros = w;
+            self.anotar(roto);
+        }
+        if let Ok((p, roto)) = Pendientes::leer(&self.datos) {
+            self.tareas = p.tareas;
+            self.anotar(roto);
+        }
+    }
+    fn cambiar_otros(&mut self, f: impl FnOnce(&mut Widgets)) {
+        match Widgets::cambiar(&self.datos, f) {
+            Ok((w, roto)) => {
+                self.otros = w;
+                self.anotar(roto);
+                avisar(MSJ_RELEER);
+            }
+            Err(_) => self.pendiente.set(Some("No se ha podido guardar el cambio.".into())),
+        }
+    }
+    /// `reloj`, `widget` (el de la página abierta) o `todos`.
+    fn guardar_color(&mut self, destino: &str, c: u32) {
+        if destino != "widget" {
+            self.cambiar_ajustes(|a| a.detalle = c);
+        }
+        let cuales = match destino {
+            "widget" => vec![self.cual],
+            "todos" => Cual::TODOS.into(),
+            _ => return,
+        };
+        self.cambiar_otros(|w| cuales.into_iter().for_each(|x| w.de_mut(x).detalle = c));
     }
     /// El reloj también escribe estos archivos: se parte siempre de lo último guardado.
     fn cambiar_ajustes(&mut self, f: impl FnOnce(&mut Ajustes)) {
@@ -205,6 +263,39 @@ impl Estado {
         let color = |c: u32| slint::Color::from_argb_encoded(0xff000000 | c);
         poner(ui.get_colores(), COLORES.map(color).into(), |x| ui.set_colores(x));
         ui.set_detalle(color(a.detalle));
+        let iguales = Cual::TODOS.into_iter().all(|c| self.otros.de(c).detalle == a.detalle);
+        ui.set_detalle_comun(iguales);
+
+        let datos = ejemplo(&self.tareas);
+        let dibujo = |c, a: &AjusteWidget| svg(a_svg(&componer_widget(c, a, false, &datos).0, a.detalle, &[]));
+        let otros = Cual::TODOS
+            .into_iter()
+            .map(|c| {
+                let a = self.otros.de(c);
+                let compacto = if a.compacto { ", compacto" } else { "" };
+                OtroVista {
+                    pagina: PAGINAS[c as usize].into(),
+                    nombre: c.nombre().into(),
+                    nota: format!("Estilo {}{compacto}", c.estilos()[a.estilo as usize].0).into(),
+                    imagen: dibujo(c, a),
+                    visible: a.visible,
+                }
+            })
+            .collect();
+        poner(ui.get_otros(), otros, |x| ui.set_otros(x));
+        let w = self.otros.de(self.cual);
+        let estilos = (self.cual.estilos().iter().zip(0..))
+            .map(|((nombre, nota), estilo)| {
+                let i = dibujo(self.cual, &AjusteWidget { estilo, compacto: false, ..w.clone() });
+                EstiloVista { nombre: (*nombre).into(), nota: (*nota).into(), imagen: i }
+            })
+            .collect();
+        poner(ui.get_otro_estilos(), estilos, |x| ui.set_otro_estilos(x));
+        ui.set_otro_nombre(self.cual.nombre().into());
+        ui.set_otro_estilo(w.estilo.into());
+        ui.set_otro_visible(w.visible);
+        ui.set_otro_compacto(w.compacto);
+        ui.set_otro_detalle(color(w.detalle));
         ui.set_tamano(a.tamano.into());
         ui.set_h24(a.h24);
         ui.set_fecha(a.fecha);
@@ -226,6 +317,24 @@ impl Estado {
         }
         let elegida = if mascotas.iter().any(|v| v.id == a.mascota) { a.mascota.as_str() } else { "claude" };
         ui.set_mascota(elegida.into());
+        let suya = elegida != "claude";
+        let poses = Pose::TODAS
+            .into_iter()
+            .map(|p| {
+                let (nombre, nota) = horario(p);
+                let archivo = self.datos.join("mascotas").join(elegida).join(format!("{}.png", p.archivo()));
+                let imagen = if suya {
+                    imagen_mascota(elegida, p, &self.datos)
+                        .and_then(|r| Image::load_from_path(&r).ok())
+                        .unwrap_or_default()
+                } else {
+                    let (a, paso) = de_claude(p);
+                    svg(a_svg(&sola, 0, &vitral_nucleo::claude(a, paso)))
+                };
+                PoseVista { nombre: nombre.into(), nota: nota.into(), imagen, propia: suya && archivo.is_file() }
+            })
+            .collect();
+        poner(ui.get_poses(), poses, |x| ui.set_poses(x));
         poner(ui.get_mascotas(), mascotas, |x| ui.set_mascotas(x));
 
         let mini = |e: EstiloGrupo, nombre: &str, c: &[String]| svg(a_svg(&componer_grupo(e, nombre, c).0, 0, &[]));
@@ -253,6 +362,34 @@ impl Estado {
     }
 }
 
+fn horario(p: Pose) -> (&'static str, &'static str) {
+    match p {
+        Pose::Base => ("Por defecto", "En todo lo que no tenga dibujo propio"),
+        Pose::Duerme => ("Duerme", "11 p. m. a 7 a. m."),
+        Pose::Cafe => ("Café", "7 a 9 a. m."),
+        Pose::Trabaja => ("Trabaja", "9 a. m. a 6 p. m."),
+        Pose::Come => ("Come", "1 a 2 p. m."),
+        Pose::Musica => ("Música", "6 a 11 p. m."),
+        Pose::Camina => ("Camina", "Al cambiar el minuto"),
+    }
+}
+fn de_claude(p: Pose) -> (Actividad, bool) {
+    match p {
+        Pose::Duerme => (Actividad::Duerme, false),
+        Pose::Cafe => (Actividad::Cafe, false),
+        Pose::Come => (Actividad::Come, false),
+        Pose::Musica => (Actividad::Musica, false),
+        Pose::Base | Pose::Trabaja => (Actividad::Trabaja, false),
+        Pose::Camina => (ahora().actividad(), true),
+    }
+}
+
+/// `#rrggbb`, con o sin almohadilla.
+fn leer_color(t: &str) -> Option<u32> {
+    let t = t.trim().trim_start_matches('#');
+    (t.len() == 6 && t.bytes().all(|b| b.is_ascii_hexdigit())).then(|| u32::from_str_radix(t, 16).ok())?
+}
+
 fn ventana() -> Option<HWND> {
     unsafe { FindWindowW(None, TITULO).ok() }
 }
@@ -269,13 +406,23 @@ fn sitio_en_pantalla(alto: f32) -> PhysicalPosition {
 }
 
 fn alto(pagina: &str) -> f32 {
-    if pagina == "inicio" { 344.0 } else { 664.0 }
+    match pagina {
+        "inicio" => 556.0,
+        p if p == "widget" || PAGINAS.contains(&p) => 602.0,
+        _ => 664.0,
+    }
 }
 
 fn ir(ui: &Principal, estado: &Comun, pagina: &str) {
     let antes = alto(&ui.get_pagina());
     ui.set_mensaje("".into());
-    ui.set_pagina(pagina.into());
+    ui.set_eligiendo("".into());
+    if let Some(i) = PAGINAS.iter().position(|p| *p == pagina) {
+        estado.borrow_mut().cual = Cual::TODOS[i];
+        ui.set_pagina("widget".into());
+    } else {
+        ui.set_pagina(pagina.into());
+    }
     let cambio = (antes - alto(pagina)) * ui.window().scale_factor();
     let p = ui.window().position();
     if cambio != 0.0 {
@@ -342,7 +489,6 @@ fn conectar(ui: &Principal, estado: &Comun) {
             }
             _ => e.borrow_mut().cambiar_ajustes(|a| match clave.as_str() {
                 "estilo" => a.estilo = Estilo::TODOS[n.min(4)],
-                "color" => a.detalle = COLORES[n.min(4)],
                 "h24" => a.h24 = si,
                 "fecha" => a.fecha = si,
                 "visible" => a.visible = si,
@@ -352,6 +498,65 @@ fn conectar(ui: &Principal, estado: &Comun) {
                 _ => {}
             }),
         }
+        e.borrow().mostrar(&ui)
+    });
+    al!(on_cambiar_otro, |ui, e, pagina, clave, valor| {
+        let Some(i) = PAGINAS.iter().position(|p| pagina == **p) else { return };
+        if clave == "sitio" {
+            return avisar_con(MSJ_SITIO, i + 1);
+        }
+        e.borrow_mut().cambiar_otros(|w| {
+            let a = w.de_mut(Cual::TODOS[i]);
+            match clave.as_str() {
+                "visible" => a.visible = valor == "1",
+                "compacto" => a.compacto = valor == "1",
+                _ => a.estilo = valor.parse().unwrap_or(0).min(3),
+            }
+        });
+        e.borrow().mostrar(&ui)
+    });
+    // Se arrastra: guarda como mucho cada 60 ms
+    al!(on_pintar, |ui, e, destino, c| {
+        let c = c.as_argb_encoded() & 0xffffff;
+        let mut m = e.borrow_mut();
+        m.color = Some((destino.to_string(), c));
+        if !m.aviso.running() {
+            let (debil, e) = (ui.as_weak(), e.clone());
+            m.aviso.start(TimerMode::SingleShot, Duration::from_millis(60), move || {
+                let Some((d, c)) = e.borrow_mut().color.take() else { return };
+                e.borrow_mut().guardar_color(&d, c);
+                if let Some(ui) = debil.upgrade() {
+                    e.borrow().mostrar(&ui);
+                }
+            });
+        }
+    });
+    ui.on_leer_color(|t| match leer_color(&t) {
+        Some(c) => Leido { vale: true, color: slint::Color::from_argb_encoded(0xff000000 | c) },
+        None => Leido::default(),
+    });
+    ui.on_codigo(|c| slint::format!("#{:06X}", c.as_argb_encoded() & 0xffffff));
+    al!(on_poner_dibujo, |ui, e, i| {
+        let Some(p) = Pose::TODAS.get(i as usize).copied() else { return };
+        let (id, datos) = (e.borrow().ajustes.mascota.clone(), e.borrow().datos.clone());
+        let titulo = format!("Dibujo para «{}»", horario(p).0);
+        let d = rfd::FileDialog::new().set_title(&titulo).add_filter("Dibujos SVG", &["svg"]).pick_file();
+        let Some(ruta) = d else { return };
+        ui.set_mensaje("".into());
+        if importar::poner_dibujo(&id, p, &ruta, &datos).is_err() {
+            ui.set_mensaje("Ese dibujo no se puede leer o pesa más de 1 MB.".into());
+        }
+        avisar(MSJ_RELEER);
+        e.borrow().mostrar(&ui)
+    });
+    al!(on_quitar_dibujo, |ui, e, i| {
+        let Some(p) = Pose::TODAS.get(i as usize).copied() else { return };
+        let (id, datos) = (e.borrow().ajustes.mascota.clone(), e.borrow().datos.clone());
+        ui.set_mensaje("".into());
+        if importar::quitar_dibujo(&id, p, &datos).is_err() {
+            ui.set_mensaje("No se ha podido quitar el dibujo.".into());
+        }
+        avisar(MSJ_RELEER);
         e.borrow().mostrar(&ui)
     });
     al!(on_anadir_mascota, |ui, e| {
@@ -364,6 +569,7 @@ fn conectar(ui: &Principal, estado: &Comun) {
         match importar::importar(&v, &datos) {
             Ok(i) => {
                 e.borrow_mut().cambiar_ajustes(|a| a.mascota = i.id.clone());
+                ir(&ui, e, "mascota");
                 ui.set_mensaje(match (i.descartados.len(), i.poses) {
                     (0, 1) => "Mascota añadida.".into(),
                     (0, n) => format!("Mascota añadida con {n} dibujos.").into(),
@@ -488,12 +694,22 @@ fn main() -> Result<(), slint::PlatformError> {
         escritorio: carpeta(&FOLDERID_Desktop),
         ajustes: Ajustes::default(),
         grupos: Grupos::default(),
+        otros: Widgets::default(),
+        tareas: vec![],
+        cual: Cual::Pendientes,
+        color: None,
         grupo: 0,
         aviso: Timer::default(),
         pendiente: Cell::new(None),
     }));
     let ui = Principal::new()?;
-    let pagina = if pide("--reloj") {
+    let otra = PAGINAS.iter().position(|p| pide(&format!("--{p}")));
+    if let Some(i) = otra {
+        estado.borrow_mut().cual = Cual::TODOS[i];
+    }
+    let pagina = if otra.is_some() {
+        "widget"
+    } else if pide("--reloj") {
         "reloj"
     } else if pide("--grupos") {
         "grupos"
@@ -528,13 +744,27 @@ fn main() -> Result<(), slint::PlatformError> {
         if e.aviso.running() {
             return;
         }
-        let antes = (e.ajustes.clone(), e.grupos.clone());
+        let antes = (e.ajustes.clone(), e.grupos.clone(), e.otros.clone(), e.tareas.clone());
         e.releer();
-        if antes != (e.ajustes.clone(), e.grupos.clone())
+        if antes != (e.ajustes.clone(), e.grupos.clone(), e.otros.clone(), e.tareas.clone())
             && let Some(ui) = debil.upgrade()
         {
             e.mostrar(&ui);
         }
     });
     ui.run()
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+
+    #[test]
+    fn codigo_de_color() {
+        assert_eq!(leer_color(" #7C3aed "), Some(0x7c3aed));
+        assert_eq!(leer_color("000000"), Some(0));
+        for mal in ["", "#fff", "#12345g", "+12345", "#1234567", "ñññ"] {
+            assert_eq!(leer_color(mal), None, "{mal}");
+        }
+    }
 }
