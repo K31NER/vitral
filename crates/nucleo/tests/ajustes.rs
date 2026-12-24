@@ -9,7 +9,7 @@ fn carpeta(n: &str) -> PathBuf {
 
 #[test]
 fn iniciales_sin_archivo() {
-    let (a, roto) = Ajustes::leer(&carpeta("vacia"));
+    let (a, roto) = Ajustes::leer(&carpeta("vacia")).unwrap();
     assert!(roto.is_none());
     assert_eq!((a.estilo, a.detalle, a.tamano), (Estilo::Pixel, 0xe07a55, 100));
     assert!(a.visible && a.fecha && a.mascota_visible && !a.bloqueado && !a.h24);
@@ -22,7 +22,7 @@ fn guardar_y_leer() {
     let mut a = Ajustes { estilo: Estilo::Orbita, tamano: 85, h24: true, ..Default::default() };
     a.recordar(Some(r"C:\fondos\F40 «rojo».json"), (1290.0, 50.5));
     a.guardar(&c).unwrap();
-    assert_eq!(Ajustes::leer(&c).0, a);
+    assert_eq!(Ajustes::leer(&c).unwrap().0, a);
     a.guardar(&c).unwrap(); // sobre uno que ya existe
 }
 
@@ -31,7 +31,7 @@ fn danado_se_aparta() {
     let c = carpeta("roto");
     fs::create_dir_all(&c).unwrap();
     fs::write(c.join("ajustes.toml"), "esto = = no").unwrap();
-    let (a, roto) = Ajustes::leer(&c);
+    let (a, roto) = Ajustes::leer(&c).unwrap();
     assert_eq!(a, Ajustes::default());
     assert_eq!(fs::read_to_string(roto.unwrap()).unwrap(), "esto = = no");
     assert!(!c.join("ajustes.toml").exists());
@@ -42,11 +42,11 @@ fn campos_ausentes_o_desconocidos() {
     let c = carpeta("campos");
     fs::create_dir_all(&c).unwrap();
     fs::write(c.join("ajustes.toml"), "tamano = 5\nfuturo = 'x'\n").unwrap();
-    let (a, roto) = Ajustes::leer(&c);
+    let (a, roto) = Ajustes::leer(&c).unwrap();
     assert!(roto.is_none());
     assert_eq!((a.tamano, a.estilo), (60, Estilo::Pixel));
     fs::write(c.join("ajustes.toml"), "tamano = 200").unwrap();
-    assert_eq!(Ajustes::leer(&c).0.tamano, 130);
+    assert_eq!(Ajustes::leer(&c).unwrap().0.tamano, 130);
 }
 
 #[test]
@@ -68,4 +68,12 @@ fn fondo_de_wallpaper_engine() {
     assert_eq!(fondo_activo(j).as_deref(), Some("C:/f/scene.pkg"));
     assert_eq!(fondo_activo("{roto"), None);
     assert_eq!(fondo_activo(r#"{"ana":{"general":{}}}"#), None);
+}
+
+#[test]
+fn si_no_se_puede_leer_es_un_error_y_no_valores_vacios() {
+    // Una carpeta con el nombre del archivo: existe, pero no se deja leer
+    let d = std::env::temp_dir().join(format!("vitral-ilegible-{}", std::process::id()));
+    std::fs::create_dir_all(d.join("ajustes.toml")).unwrap();
+    assert!(Ajustes::leer(&d).is_err());
 }

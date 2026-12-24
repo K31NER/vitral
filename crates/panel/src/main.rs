@@ -94,18 +94,24 @@ fn poner<T: Clone + PartialEq + 'static>(actual: ModelRc<T>, nuevas: Vec<T>, cam
 
 impl Estado {
     fn releer(&mut self) {
-        self.ajustes = Ajustes::leer(&self.datos).0;
-        self.grupos = Grupos::leer(&self.datos).0;
+        if let Ok((a, _)) = Ajustes::leer(&self.datos) {
+            self.ajustes = a;
+        }
+        if let Ok((g, _)) = Grupos::leer(&self.datos) {
+            self.grupos = g;
+        }
     }
     /// El reloj también escribe estos archivos: se parte siempre de lo último guardado.
     fn cambiar_ajustes(&mut self, f: impl FnOnce(&mut Ajustes)) {
-        self.ajustes = Ajustes::leer(&self.datos).0;
+        let Ok((a, _)) = Ajustes::leer(&self.datos) else { return };
+        self.ajustes = a;
         f(&mut self.ajustes);
         let _ = self.ajustes.guardar(&self.datos);
         avisar(MSJ_RELEER);
     }
     fn cambiar_grupos(&mut self, f: impl FnOnce(&mut Grupos)) {
-        self.grupos = Grupos::leer(&self.datos).0;
+        let Ok((g, _)) = Grupos::leer(&self.datos) else { return };
+        self.grupos = g;
         f(&mut self.grupos);
         let _ = self.grupos.guardar(&self.datos);
         avisar(MSJ_RELEER);

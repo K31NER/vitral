@@ -121,6 +121,8 @@ struct Arrastre {
 
 thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    /// Desde que empieza a cerrarse, nada puede volver a ocultar carpetas.
+    static SALIENDO: Cell<bool> = const { Cell::new(false) };
     static ARRASTRE: Cell<Option<Arrastre>> = const { Cell::new(None) };
 }
 
@@ -129,8 +131,23 @@ fn con<T>(f: impl FnOnce(&mut App) -> T) -> Option<T> {
     APP.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
+/// La ventana de los iconos: normalmente en `Progman`; en Windows 11 anteriores a 24H2, con un fondo
+/// animado, en un `WorkerW`.
 fn vista_iconos() -> Result<HWND> {
-    unsafe { FindWindowExW(Some(FindWindowW(w!("Progman"), None)?), None, w!("SHELLDLL_DefView"), None) }
+    unsafe {
+        let en = |madre| FindWindowExW(Some(madre), None, w!("SHELLDLL_DefView"), None);
+        if let Ok(v) = FindWindowW(w!("Progman"), None).and_then(en) {
+            return Ok(v);
+        }
+        let mut otra = None;
+        loop {
+            let t = FindWindowExW(None, otra, w!("WorkerW"), None)?;
+            if let Ok(v) = en(t) {
+                return Ok(v);
+            }
+            otra = Some(t);
+        }
+    }
 }
 
 fn area() -> Rect {
@@ -288,12 +305,14 @@ impl App {
 
     fn guardar_ajustes(&mut self, cambio: impl FnOnce(&mut Ajustes)) {
         // El panel también escribe este archivo: se parte siempre de lo último
-        self.ajustes = Ajustes::leer(&self.datos).0;
+        let Ok((a, _)) = Ajustes::leer(&self.datos) else { return };
+        self.ajustes = a;
         cambio(&mut self.ajustes);
         let _ = self.ajustes.guardar(&self.datos);
     }
     fn guardar_grupos(&mut self, cambio: impl FnOnce(&mut Grupos)) {
-        self.grupos = Grupos::leer(&self.datos).0;
+        let Ok((g, _)) = Grupos::leer(&self.datos) else { return };
+        self.grupos = g;
         cambio(&mut self.grupos);
         let _ = self.grupos.guardar(&self.datos);
     }
@@ -382,6 +401,9 @@ fn colocar_en(v: HWND, deseado: (f32, f32), guardar: bool) {
 
 /// Pone las ventanas de acuerdo con los ajustes y los grupos: crea, quita, redimensiona y repinta.
 fn refrescar(recolocar: bool) {
+    if SALIENDO.get() {
+        return;
+    }
     let Ok(madre) = vista_iconos() else { return };
     let Some((sobran, faltan)) = con(|a| {
         let mut quiero = Vec::new();
@@ -470,16 +492,32 @@ fn refrescar(recolocar: bool) {
     }
 }
 
+fn agrupadas(g: &Grupos) -> Vec<String> {
+    g.grupos.iter().flat_map(|g| g.carpetas.clone()).collect()
+}
+
 /// Oculta las carpetas agrupadas y enseña las que ya no lo están.
 fn poner_carpetas(agrupar: bool) -> ocultar::Cambio {
-    let Some((escritorio, datos, deseadas)) = con(|a| {
-        let todas = a.grupos.grupos.iter().flat_map(|g| g.carpetas.clone()).collect::<Vec<_>>();
-        (a.escritorio.clone(), a.datos.clone(), if agrupar { todas } else { vec![] })
+    if agrupar && SALIENDO.get() {
+        return Default::default();
+    }
+    let Some((vigia, escritorio, datos, todas)) = con(|a| {
+        // Se puede cambiar de sitio con Vitral abierto (OneDrive, propiedades de la carpeta)
+        if let Ok(e) = crate::carpeta(&FOLDERID_Desktop) {
+            a.escritorio = e;
+        }
+        (a.vigia, a.escritorio.clone(), a.datos.clone(), agrupadas(&a.grupos))
     }) else {
         return Default::default();
     };
+    // Sin dónde dibujar los grupos no se oculta nada; se reintenta
+    if agrupar && vista_iconos().is_err() {
+        unsafe { SetTimer(Some(vigia), T_EXPLORADOR, 1000, None) };
+        return Default::default();
+    }
+    let deseadas = if agrupar { todas.clone() } else { vec![] };
     let iconos = if deseadas.is_empty() { vec![] } else { iconos::leer().unwrap_or_default() };
-    let c = ocultar::aplicar(&escritorio, &datos, &deseadas, |n| {
+    let c = ocultar::aplicar(&escritorio, &datos, &deseadas, &todas, |n| {
         iconos.iter().find(|i| i.nombre.to_lowercase() == n.to_lowercase()).map(|i| i.posicion)
     });
     if c.cambios > 0 {
@@ -498,15 +536,21 @@ fn poner_carpetas(agrupar: bool) -> ocultar::Cambio {
 
 /// Muestra todas las carpetas sin abrir Vitral (`--mostrar-todo`).
 pub fn mostrar_todo(escritorio: &Path, datos: &Path) -> bool {
-    let c = ocultar::aplicar(escritorio, datos, &[], |_| None);
+    let grupos = Grupos::leer(datos);
+    let todas = grupos.as_ref().map(|g| agrupadas(&g.0)).unwrap_or_default();
+    let c = ocultar::aplicar(escritorio, datos, &[], &todas, |_| None);
     iconos::refrescar(escritorio);
-    c.fallos.is_empty()
+    c.fallos.is_empty() && grupos.is_ok()
 }
 
 fn releer() {
     con(|a| {
-        a.ajustes = Ajustes::leer(&a.datos).0;
-        a.grupos = Grupos::leer(&a.datos).0;
+        if let Ok((x, _)) = Ajustes::leer(&a.datos) {
+            a.ajustes = x;
+        }
+        if let Ok((g, _)) = Grupos::leer(&a.datos) {
+            a.grupos = g;
+        }
     });
     cerrar_abierto();
     let c = poner_carpetas(true);
@@ -950,6 +994,12 @@ fn menu_bandeja() {
 }
 
 fn salir() {
+    if SALIENDO.replace(true) {
+        return;
+    }
+    if let Ok(p) = unsafe { FindWindowW(None, TITULO_PANEL) } {
+        let _ = unsafe { PostMessageW(Some(p), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    }
     cerrar_abierto();
     poner_carpetas(false);
     let Some((vigia, vs)) = con(|a| (a.vigia, a.widgets.drain(..).map(|w| w.v).collect::<Vec<_>>())) else { return };
@@ -965,7 +1015,15 @@ fn salir() {
 pub fn arranca_con_windows() -> bool {
     use windows::Win32::System::Registry::*;
     let clave = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
-    unsafe { RegGetValueW(HKEY_CURRENT_USER, clave, w!("Vitral"), RRF_RT_REG_SZ, None, None, None).is_ok() }
+    // El Administrador de tareas no lo quita de ahí: apunta aparte que está desactivado (primer byte impar)
+    let permiso = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
+    let (mut b, mut n) = ([0u8; 64], 64);
+    unsafe {
+        let puesto = RegGetValueW(HKEY_CURRENT_USER, clave, w!("Vitral"), RRF_RT_REG_SZ, None, None, None).is_ok();
+        let destino = Some(b.as_mut_ptr().cast());
+        let r = RegGetValueW(HKEY_CURRENT_USER, permiso, w!("Vitral"), RRF_RT_REG_BINARY, None, destino, Some(&mut n));
+        puesto && !(r.is_ok() && b[0] & 1 == 1)
+    }
 }
 
 extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -978,6 +1036,7 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                 // El Explorador ha vuelto: en cuanto exista la vista de iconos, todo a su sitio
                 T_EXPLORADOR if vista_iconos().is_ok() => {
                     let _ = KillTimer(Some(v), T_EXPLORADOR);
+                    poner_carpetas(true);
                     refrescar(true);
                 }
                 T_PANTALLA => {
@@ -1027,9 +1086,11 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
             },
             // Si no va a arrancar solo, no deja carpetas ocultas al apagar
             WM_ENDSESSION if w.0 != 0 && !arranca_con_windows() => {
-                if let Some((e, d)) = con(|a| (a.escritorio.clone(), a.datos.clone())) {
-                    ocultar::aplicar(&e, &d, &[], |_| None);
+                SALIENDO.set(true);
+                if let Some((e, d, t)) = con(|a| (a.escritorio.clone(), a.datos.clone(), agrupadas(&a.grupos))) {
+                    ocultar::aplicar(&e, &d, &[], &t, |_| None);
                 }
+                PostQuitMessage(0);
             }
             _ if m == BARRA.with(|b| *b) => {
                 let _ = Shell_NotifyIconW(NIM_ADD, &bandeja(v));
@@ -1057,8 +1118,8 @@ pub fn iniciar(escritorio: PathBuf, datos: PathBuf) -> Result<()> {
             });
         }
         let vigia = crear_ventana(CLASE_VIGIA, None)?;
-        let (ajustes, roto) = Ajustes::leer(&datos);
-        let (grupos, grupos_rotos) = Grupos::leer(&datos);
+        let (ajustes, roto) = Ajustes::leer(&datos).unwrap_or_default();
+        let (grupos, grupos_rotos) = Grupos::leer(&datos).unwrap_or_default();
         let mut app = App {
             vigia,
             pintor: Pintor::nuevo()?,

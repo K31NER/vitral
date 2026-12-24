@@ -14,7 +14,7 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{GUID, HSTRING, PCWSTR, Result, w};
 
-fn carpeta(id: &GUID) -> Result<PathBuf> {
+pub fn carpeta(id: &GUID) -> Result<PathBuf> {
     unsafe {
         let p = SHGetKnownFolderPath(id, KF_FLAG_DEFAULT, None)?;
         let r = PathBuf::from(p.to_string().unwrap_or_default());
@@ -55,10 +55,14 @@ fn main() -> Result<()> {
                 if mostrar {
                     let mut id = 0;
                     GetWindowThreadProcessId(v, Some(&mut id));
-                    let p = OpenProcess(PROCESS_SYNCHRONIZE, false, id)?;
-                    let r = WaitForSingleObject(p, 10_000);
-                    CloseHandle(p)?;
-                    std::process::exit((r != WAIT_OBJECT_0) as i32);
+                    // Si ya no se puede abrir es que acaba de terminar
+                    let listo = OpenProcess(PROCESS_SYNCHRONIZE, false, id).map_or(true, |p| {
+                        let r = WaitForSingleObject(p, 10_000);
+                        let _ = CloseHandle(p);
+                        r == WAIT_OBJECT_0
+                    });
+                    // Y se comprueba que no haya quedado ninguna oculta
+                    std::process::exit(!(listo && app::mostrar_todo(&escritorio, &datos)) as i32);
                 }
             }
             return Ok(());

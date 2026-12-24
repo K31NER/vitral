@@ -2,7 +2,8 @@ use crate::Estilo;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
-    fs, io,
+    fs,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -45,11 +46,12 @@ impl Default for Ajustes {
 
 impl Ajustes {
     /// Con un archivo dañado, lo aparta, devuelve dónde quedó y sigue con los valores iniciales.
-    pub fn leer(carpeta: &Path) -> (Ajustes, Option<PathBuf>) {
-        let (mut a, roto): (Ajustes, _) = leer_toml(carpeta, "ajustes");
+    /// Si existe pero no se deja leer es un error: guardar encima borraría lo que hay.
+    pub fn leer(carpeta: &Path) -> io::Result<(Ajustes, Option<PathBuf>)> {
+        let (mut a, roto): (Ajustes, _) = leer_toml(carpeta, "ajustes")?;
         a.tamano = a.tamano.clamp(60, 130);
         a.detalle &= 0xffffff;
-        (a, roto)
+        Ok((a, roto))
     }
     pub fn guardar(&self, carpeta: &Path) -> io::Result<()> {
         guardar_toml(carpeta, "ajustes", self)
@@ -65,15 +67,19 @@ impl Ajustes {
     }
 }
 
-pub fn leer_toml<T: DeserializeOwned + Default>(carpeta: &Path, nombre: &str) -> (T, Option<PathBuf>) {
+pub fn leer_toml<T: DeserializeOwned + Default>(carpeta: &Path, nombre: &str) -> io::Result<(T, Option<PathBuf>)> {
     let ruta = carpeta.join(format!("{nombre}.toml"));
-    let Ok(bytes) = fs::read(&ruta) else { return Default::default() };
+    let bytes = match fs::read(&ruta) {
+        Ok(b) => b,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Default::default()),
+        Err(e) => return Err(e),
+    };
     match std::str::from_utf8(&bytes).ok().and_then(|t| toml::from_str(t).ok()) {
-        Some(v) => (v, None),
+        Some(v) => Ok((v, None)),
         None => {
             let roto = carpeta.join(format!("{nombre}.roto.toml"));
-            let _ = fs::rename(&ruta, &roto);
-            (T::default(), Some(roto))
+            fs::rename(&ruta, &roto)?;
+            Ok((T::default(), Some(roto)))
         }
     }
 }
@@ -83,6 +89,9 @@ pub fn guardar_toml<T: Serialize>(carpeta: &Path, nombre: &str, valor: &T) -> io
     fs::create_dir_all(carpeta)?;
     let texto = toml::to_string(valor).map_err(io::Error::other)?;
     let nuevo = carpeta.join(format!("{nombre}.{}.nuevo", std::process::id()));
-    fs::write(&nuevo, texto)?;
+    let mut f = fs::File::create(&nuevo)?;
+    f.write_all(texto.as_bytes())?;
+    f.sync_all()?; // que un corte de luz no deje el archivo vacío
+    drop(f);
     fs::rename(&nuevo, carpeta.join(format!("{nombre}.toml")))
 }

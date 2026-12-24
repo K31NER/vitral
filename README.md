@@ -11,7 +11,7 @@ Reloj y grupos de carpetas para el escritorio de Windows 11, sobre cualquier fon
 
 ## Lo que conviene saber de los grupos
 
-Para quitar un icono del escritorio, Vitral marca esa carpeta como oculta y de sistema. Mientras esté agrupada tampoco sale al abrir «Escritorio» en el Explorador y puede faltar en algún buscador. Al sacarla del grupo, al salir de Vitral o al desinstalarlo, vuelve a su sitio. Si algo falla: `vitral.exe --mostrar-todo`.
+Para quitar un icono del escritorio, Vitral marca esa carpeta como oculta y de sistema. Mientras esté agrupada tampoco sale al abrir «Escritorio» en el Explorador y puede faltar en algún buscador. Al sacarla del grupo, al salir de Vitral o al desinstalarlo, vuelve a verse (al apagar el PC sin «Iniciar con Windows», quizá en otro hueco). Si algo falla: `vitral.exe --mostrar-todo`.
 
 ## Compilar
 

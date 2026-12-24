@@ -18,7 +18,7 @@ fn guardar_y_leer() {
     g.grupos[0].posicion = Some((1640.0, 40.0));
     g.grupos[0].estilo = EstiloGrupo::Pila;
     g.guardar(&c).unwrap();
-    assert_eq!(Grupos::leer(&c).0, g);
+    assert_eq!(Grupos::leer(&c).unwrap().0, g);
     assert_eq!(g.crear("Otro", &["tres".into()]), id + 1);
 }
 
@@ -27,7 +27,7 @@ fn danado_se_aparta() {
     let c = carpeta("roto");
     fs::create_dir_all(&c).unwrap();
     fs::write(c.join("grupos.toml"), "[[[").unwrap();
-    let (g, roto) = Grupos::leer(&c);
+    let (g, roto) = Grupos::leer(&c).unwrap();
     assert!(g.grupos.is_empty());
     assert!(roto.unwrap().ends_with("grupos.roto.toml"));
 }
@@ -56,7 +56,7 @@ fn solo_carpetas_directas_del_escritorio() {
     // También si alguien edita el archivo a mano
     fs::create_dir_all(&c).unwrap();
     fs::write(c.join("grupos.toml"), "[[grupos]]\nid = 1\nnombre = 'x'\ncarpetas = ['..\\Documents', 'bien']").unwrap();
-    assert_eq!(Grupos::leer(&c).0.grupos[0].carpetas, ["bien"]);
+    assert_eq!(Grupos::leer(&c).unwrap().0.grupos[0].carpetas, ["bien"]);
 }
 
 #[test]

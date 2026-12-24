@@ -59,12 +59,12 @@ fn limpiar(nombres: &[String]) -> Vec<String> {
 }
 
 impl Grupos {
-    pub fn leer(carpeta: &Path) -> (Grupos, Option<PathBuf>) {
-        let (mut g, roto): (Grupos, _) = leer_toml(carpeta, "grupos");
+    pub fn leer(carpeta: &Path) -> io::Result<(Grupos, Option<PathBuf>)> {
+        let (mut g, roto): (Grupos, _) = leer_toml(carpeta, "grupos")?;
         for x in &mut g.grupos {
             x.carpetas = limpiar(&x.carpetas);
         }
-        (g, roto)
+        Ok((g, roto))
     }
     pub fn guardar(&self, carpeta: &Path) -> io::Result<()> {
         guardar_toml(carpeta, "grupos", self)

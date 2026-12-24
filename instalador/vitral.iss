@@ -50,17 +50,26 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 [Run]
 Filename: "{app}\vitral.exe"; Flags: nowait
 
-[UninstallRun]
-; Cierra Vitral y devuelve al escritorio las carpetas agrupadas.
-Filename: "{app}\vitral.exe"; Parameters: "--mostrar-todo"; RunOnceId: "mostrar"; Flags: waituntilterminated
-
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   R: Integer;
 begin
+  R := 1;
   { Con el programa nuevo, por si el que está abierto es de otra carpeta. }
   ExtractTemporaryFile('vitral.exe');
   Exec(ExpandConstant('{tmp}\vitral.exe'), '--mostrar-todo', '', SW_HIDE, ewWaitUntilTerminated, R);
   Result := '';
+  if R <> 0 then
+    Result := 'No se han podido devolver al escritorio todas las carpetas agrupadas. Cierra Vitral desde su icono e inténtalo de nuevo.';
+end;
+
+{ Primero devuelve las carpetas agrupadas; si no puede, no se desinstala. }
+function InitializeUninstall(): Boolean;
+var
+  R: Integer;
+begin
+  Result := Exec(ExpandConstant('{app}\vitral.exe'), '--mostrar-todo', '', SW_HIDE, ewWaitUntilTerminated, R) and (R = 0);
+  if not Result then
+    SuppressibleMsgBox('No se han podido devolver al escritorio todas las carpetas agrupadas. Cierra Vitral desde su icono e inténtalo de nuevo.', mbError, MB_OK, IDOK);
 end;
