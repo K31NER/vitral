@@ -991,9 +991,14 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                 }
                 _ => {}
             },
+            // Mientras se atiende un mensaje enviado por otro programa, Windows no deja preguntar nada al
+            // Explorador: se deja para enseguida
             WM_TIMECHANGE | WM_POWERBROADCAST => {
-                minuto(v);
+                SetTimer(Some(v), T_MINUTO, 10, None);
                 return LRESULT(1);
+            }
+            MSJ_RELEER | MSJ_SALIR | MSJ_PANEL if InSendMessage().as_bool() => {
+                let _ = PostMessageW(Some(v), m, w, l);
             }
             WM_DISPLAYCHANGE => {
                 SetTimer(Some(v), T_PANTALLA, 600, None);
@@ -1082,5 +1087,7 @@ pub fn iniciar(escritorio: PathBuf, datos: PathBuf) -> Result<()> {
             DispatchMessageW(&m);
         }
     }
+    // Antes de que Windows descargue Direct2D, no al destruirse el hilo
+    drop(APP.take());
     Ok(())
 }
