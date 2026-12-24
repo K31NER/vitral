@@ -215,7 +215,14 @@ fn trazos_svg(s: &mut String, trazos: &[Trazo], detalle: u32) {
                     r##"<text x="{x}" y="{y}" font-size="{alto}" text-anchor="{ancla}" font-family="Segoe UI" fill="#{TEXTO:06x}">{texto}</text>"##
                 )
             }
-            Trazo::Imagen { .. } => Ok(()), // solo existen en la ventana de los grupos
+            // En las miniaturas del panel, una carpeta genérica
+            Trazo::Imagen { r, giro, .. } => write!(
+                s,
+                r##"<g transform="translate({} {}) rotate({giro}) scale({})"><path d="M-27 -48V-8H27V-42H0L-6 -48Z" fill="#e0a526"/><path d="M-27 -36H27V-6H-27Z" fill="#ffd45e"/></g>"##,
+                r.x + r.w / 2.0,
+                r.y + r.h,
+                r.w / 60.0
+            ),
         };
     }
 }

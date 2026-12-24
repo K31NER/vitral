@@ -144,3 +144,9 @@ fn imagen_de_la_mascota() {
     assert_eq!(imagen_mascota("claude", Pose::Base, &c), None);
     assert_eq!(imagen_mascota(r"..\mascotas\gato", Pose::Base, &c), None);
 }
+
+#[test]
+fn miniatura_del_grupo_en_svg() {
+    let s = a_svg(&componer_grupo(EstiloGrupo::Pila, "A", &nombres(5)).0, 0, &[]);
+    assert_eq!(s.matches("#ffd45e").count(), 3);
+}

@@ -1,0 +1,383 @@
+import { ScrollView } from "std-widgets.slint";
+import { Tema, Texto, Pulsable, Interruptor, Boton, Fila, Miniatura, Campo } from "piezas.slint";
+
+export struct Vista { id: string, nombre: string, imagen: image, propia: bool }
+export struct GrupoVista { id: int, nombre: string, cuantas: int, imagen: image }
+export struct Sitio { x: float, y: float, w: float, h: float }
+export struct Carpeta { nombre: string, dentro: bool, otro: string }
+
+export component Principal inherits Window {
+    title: "Panel de Vitral";
+    icon: @image-url("../../../logo/iconos/pincel.svg");
+    no-frame: true;
+    background: Tema.fondo;
+    default-font-family: "Segoe UI Variable Text";
+    default-font-size: 13.5px;
+    width: 400px;
+    height: root.pagina == "inicio" ? 344px : 664px;
+
+    // inicio, reloj, grupos, grupo
+    in-out property <string> pagina: "inicio";
+    in property <image> icono: @image-url("../../../logo/iconos/pincel.svg");
+
+    in property <image> muestra;
+    in property <image> muestra-mascota;
+    // Sitio de una mascota propia en la muestra, de 0 a 1
+    in property <Sitio> sitio;
+    in property <float> forma: 2.4;
+    in property <[Vista]> estilos;
+    in property <int> estilo;
+    in property <[color]> colores;
+    in property <color> detalle;
+    in property <int> tamano: 100;
+    in property <bool> h24;
+    in property <bool> fecha;
+    in property <bool> mascota-visible;
+    in property <[Vista]> mascotas;
+    in property <string> mascota;
+    in property <bool> bloqueado;
+    in property <bool> visible-reloj;
+    in property <bool> arranque;
+    in property <string> mensaje;
+
+    in property <[GrupoVista]> grupos;
+    in property <int> grupo;
+    in property <string> grupo-nombre;
+    in property <[Vista]> grupo-estilos;
+    in property <int> grupo-estilo;
+    in property <[Carpeta]> carpetas;
+
+    callback cerrar();
+    callback arrastrar();
+    callback ir(string);
+    callback cambiar(string, string);
+    callback anadir-mascota();
+    callback quitar-mascota(string);
+    callback nuevo-grupo();
+    callback editar-grupo(int);
+    callback cambiar-grupo(string, string);
+    callback marcar(string, bool);
+    callback deshacer-grupo();
+
+    forward-focus: teclado;
+    teclado := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.Escape) {
+                root.cerrar();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
+            // Barra de la ventana
+            Rectangle {
+                height: 44px;
+                TouchArea {
+                    pointer-event(e) => {
+                        if (e.kind == PointerEventKind.down && e.button == PointerEventButton.left) { root.arrastrar(); }
+                    }
+                }
+                Pulsable {
+                    x: 14px; width: 13px; height: 13px; border-radius: 6.5px;
+                    background: #ff5f57; etiqueta: "Cerrar panel";
+                    pulsado => { root.cerrar(); }
+                }
+                Pulsable {
+                    x: 34px; width: 13px; height: 13px; border-radius: 6.5px;
+                    background: #febc2e; etiqueta: "Ocultar panel";
+                    pulsado => { root.cerrar(); }
+                }
+                if root.pagina != "inicio": Pulsable {
+                    x: 60px; width: 28px; height: 28px; border-radius: 6px;
+                    background: self.encima ? #ffffff1f : transparent;
+                    etiqueta: "Volver";
+                    pulsado => { root.ir(root.pagina == "grupo" ? "grupos" : "inicio"); }
+                    Texto { text: "‹"; font-size: 24px; width: 100%; height: 24px; horizontal-alignment: center; }
+                }
+                Texto {
+                    text: root.pagina == "inicio" ? "Vitral" : root.pagina == "reloj" ? "Reloj" : root.pagina == "grupos" ? "Grupos de carpetas" : root.grupo-nombre;
+                    font-weight: 600;
+                    x: 90px; width: parent.width - 180px; height: 100%;
+                    horizontal-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            if root.pagina == "inicio": VerticalLayout {
+                padding: 14px; padding-top: 0px;
+                spacing: 8px;
+                alignment: start;
+                Pulsable {
+                    height: 92px; border-radius: 11px;
+                    background: self.encima ? #ffffff1a : Tema.tarjeta;
+                    etiqueta: "Configurar reloj";
+                    pulsado => { root.ir("reloj"); }
+                    HorizontalLayout {
+                        padding: 10px; spacing: 13px;
+                        Rectangle {
+                            width: 120px; border-radius: 7px; background: Tema.negro;
+                            Image { x: 5px; y: 5px; width: parent.width - 10px; height: parent.height - 10px; image-fit: contain; source: root.muestra; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Texto { text: "Reloj"; font-weight: 600; }
+                            Texto { text: root.estilos.length > root.estilo ? "Estilo " + root.estilos[root.estilo].nombre : ""; color: Tema.tenue; font-size: 12px; }
+                        }
+                    }
+                }
+                Pulsable {
+                    height: 92px; border-radius: 11px;
+                    background: self.encima ? #ffffff1a : Tema.tarjeta;
+                    etiqueta: "Configurar grupos de carpetas";
+                    pulsado => { root.ir("grupos"); }
+                    HorizontalLayout {
+                        padding: 10px; spacing: 13px;
+                        Rectangle {
+                            width: 120px; border-radius: 7px; background: Tema.negro;
+                            Image { x: 5px; y: 3px; width: parent.width - 10px; height: parent.height - 6px; image-fit: contain; source: root.grupo-estilos.length > 0 ? root.grupo-estilos[0].imagen : @image-url(""); }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Texto { text: "Grupos de carpetas"; font-weight: 600; }
+                            Texto {
+                                text: root.grupos.length == 0 ? "Ninguno todavía" : root.grupos.length == 1 ? "1 grupo" : root.grupos.length + " grupos";
+                                color: Tema.tenue; font-size: 12px;
+                            }
+                        }
+                    }
+                }
+                Fila {
+                    primera: true; titulo: "Mostrar reloj";
+                    Interruptor { etiqueta: "Mostrar reloj"; marcado: root.visible-reloj; pulsado => { root.cambiar("visible", root.visible-reloj ? "0" : "1"); } }
+                }
+                Fila {
+                    titulo: "Iniciar con Windows";
+                    Interruptor { etiqueta: "Iniciar con Windows"; marcado: root.arranque; pulsado => { root.cambiar("arranque", root.arranque ? "0" : "1"); } }
+                }
+                if root.mensaje != "": Texto { text: root.mensaje; color: Tema.tenue; wrap: word-wrap; }
+            }
+
+            if root.pagina == "reloj": VerticalLayout {
+                padding: 14px; padding-top: 0px;
+                alignment: start;
+                Rectangle {
+                    height: 160px; border-radius: 11px; background: Tema.negro; clip: true;
+                    lienzo := Rectangle {
+                        width: min(parent.width - 20px, (parent.height - 16px) * root.forma);
+                        height: self.width / root.forma;
+                        Image { width: 100%; height: 100%; source: root.muestra; }
+                        Image {
+                            x: parent.width * root.sitio.x; y: parent.height * root.sitio.y;
+                            width: parent.width * root.sitio.w; height: parent.height * root.sitio.h;
+                            source: root.muestra-mascota;
+                        }
+                    }
+                }
+                Rectangle { height: 9px; }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for e[i] in root.estilos: Miniatura {
+                        horizontal-stretch: 1; min-width: 0px; preferred-width: 0px;
+                        imagen: e.imagen; nombre: e.nombre; marcado: i == root.estilo;
+                        pulsado => { root.cambiar("estilo", i); }
+                    }
+                }
+                Rectangle { height: 4px; }
+                Fila {
+                    titulo: "Color de detalle"; primera: true;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        for c[i] in root.colores: Pulsable {
+                            width: 21px; height: 21px; border-radius: 10.5px;
+                            background: c;
+                            border-width: c == root.detalle ? 2px : 0px; border-color: Tema.fondo;
+                            etiqueta: ["Terracota", "Rojo", "Amarillo", "Hielo", "Blanco"][i];
+                            marcable: true; marcado: c == root.detalle;
+                            pulsado => { root.cambiar("color", i); }
+                            if c == root.detalle: Rectangle { x: -2px; y: -2px; width: 25px; height: 25px; border-radius: 12.5px; border-width: 1.5px; border-color: white; }
+                        }
+                    }
+                }
+                Fila {
+                    titulo: "Tamaño";
+                    barra := Rectangle {
+                        width: 176px; height: 22px;
+                        property <float> parte: (root.tamano - 60) / 70;
+                        accessible-role: slider;
+                        accessible-label: "Tamaño";
+                        accessible-value: root.tamano;
+                        accessible-value-minimum: 60;
+                        accessible-value-maximum: 130;
+                        accessible-value-step: 5;
+                        accessible-action-increment => { root.cambiar("tamano", min(130, root.tamano + 5)); }
+                        accessible-action-decrement => { root.cambiar("tamano", max(60, root.tamano - 5)); }
+                        fs := FocusScope {
+                            key-pressed(e) => {
+                                if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.cambiar("tamano", min(130, root.tamano + 5)); return accept; }
+                                if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.cambiar("tamano", max(60, root.tamano - 5)); return accept; }
+                                reject
+                            }
+                        }
+                        Rectangle { height: 4px; border-radius: 2px; background: #5a595e; }
+                        Rectangle { x: 0; height: 4px; border-radius: 2px; width: parent.width * parent.parte; background: Tema.acento; }
+                        Rectangle {
+                            x: (parent.width - 14px) * parent.parte; width: 14px; height: 14px; border-radius: 7px;
+                            background: fs.has-focus ? white : Tema.acento;
+                        }
+                        ta := TouchArea {
+                            function poner() {
+                                root.cambiar("tamano", round(60 + 70 * max(0, min(1, (self.mouse-x - 7px) / (barra.width - 14px)))));
+                            }
+                            moved => { if (self.pressed) { self.poner(); } }
+                            pointer-event(e) => { if (e.kind == PointerEventKind.down) { self.poner(); } }
+                        }
+                    }
+                }
+                Fila {
+                    titulo: "Formato";
+                    Rectangle {
+                        width: 104px; height: 28px; border-radius: 7px; background: #ffffff14;
+                        for t[i] in ["12 h", "24 h"]: Pulsable {
+                            x: 2px + i * 50px; y: 2px; width: 50px; height: 24px; border-radius: 5.5px;
+                            background: (i == 1) == root.h24 ? #6b6a70 : transparent;
+                            etiqueta: t; marcable: true; marcado: (i == 1) == root.h24;
+                            pulsado => { root.cambiar("h24", i); }
+                            Texto { text: t; width: 100%; height: 100%; horizontal-alignment: center; }
+                        }
+                    }
+                }
+                Fila {
+                    titulo: "Mascota";
+                    Interruptor { etiqueta: "Mostrar mascota"; marcado: root.mascota-visible; pulsado => { root.cambiar("mascota-visible", root.mascota-visible ? "0" : "1"); } }
+                }
+                if root.mascota-visible: ScrollView {
+                    height: 72px;
+                    content-width: max(self.width, (root.mascotas.length + 1) * 74px);
+                    content-height: 72px;
+                    HorizontalLayout {
+                        spacing: 6px; alignment: start;
+                        for m in root.mascotas: Miniatura {
+                            width: 68px; imagen: m.imagen; nombre: m.nombre; marcado: m.id == root.mascota;
+                            pulsado => { root.cambiar("mascota", m.id); }
+                            if m.propia: Pulsable {
+                                x: parent.width - 20px; y: 2px; width: 18px; height: 18px; border-radius: 9px; background: #55545a;
+                                etiqueta: "Quitar " + m.nombre;
+                                pulsado => { root.quitar-mascota(m.id); }
+                                Texto { text: "×"; width: 100%; height: 100%; horizontal-alignment: center; }
+                            }
+                        }
+                        Miniatura {
+                            width: 68px; nombre: "Añadir"; marcable: false;
+                            pulsado => { root.anadir-mascota(); }
+                            Texto { text: "+"; font-size: 22px; width: 100%; height: 100%; horizontal-alignment: center; }
+                        }
+                    }
+                }
+                if root.mensaje != "": Texto { text: root.mensaje; color: Tema.tenue; font-size: 12px; wrap: word-wrap; }
+                Fila {
+                    titulo: "Fecha";
+                    Interruptor { etiqueta: "Mostrar fecha"; marcado: root.fecha; pulsado => { root.cambiar("fecha", root.fecha ? "0" : "1"); } }
+                }
+                Fila {
+                    titulo: "Bloquear posición"; nota: "Los clics atraviesan el reloj";
+                    Interruptor { etiqueta: "Bloquear posición"; marcado: root.bloqueado; pulsado => { root.cambiar("bloqueado", root.bloqueado ? "0" : "1"); } }
+                }
+                Rectangle { height: 6px; }
+                HorizontalLayout {
+                    alignment: space-between;
+                    Boton { texto: "Volver a su sitio"; pulsado => { root.cambiar("sitio", ""); } }
+                    Boton { texto: "Listo"; pulsado => { root.cerrar(); } }
+                }
+            }
+
+            if root.pagina == "grupos": VerticalLayout {
+                padding: 14px; padding-top: 0px;
+                spacing: 8px;
+                Texto {
+                    text: "Varias carpetas del escritorio en un solo sitio. No se mueven: su ruta sigue siendo la misma.";
+                    color: Tema.tenue; wrap: word-wrap;
+                }
+                ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    VerticalLayout {
+                        spacing: 8px; alignment: start;
+                        for g in root.grupos: Pulsable {
+                            height: 78px; border-radius: 11px;
+                            background: self.encima ? #ffffff1a : Tema.tarjeta;
+                            etiqueta: "Editar " + g.nombre;
+                            pulsado => { root.editar-grupo(g.id); }
+                            HorizontalLayout {
+                                padding: 8px; spacing: 13px;
+                                Rectangle {
+                                    width: 100px; border-radius: 7px; background: Tema.negro;
+                                    Image { x: 4px; y: 3px; width: parent.width - 8px; height: parent.height - 6px; image-fit: contain; source: g.imagen; }
+                                }
+                                VerticalLayout {
+                                    alignment: center;
+                                    Texto { text: g.nombre; font-weight: 600; overflow: elide; }
+                                    Texto { text: g.cuantas == 0 ? "Sin carpetas: no se ve en el escritorio" : g.cuantas == 1 ? "1 carpeta" : g.cuantas + " carpetas"; color: Tema.tenue; font-size: 12px; }
+                                }
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout { alignment: end; Boton { texto: "Nuevo grupo"; pulsado => { root.nuevo-grupo(); } } }
+            }
+
+            if root.pagina == "grupo": VerticalLayout {
+                padding: 14px; padding-top: 0px;
+                spacing: 9px;
+                Campo { valor: root.grupo-nombre; etiqueta: "Nombre del grupo"; cambiado(t) => { root.cambiar-grupo("nombre", t); } }
+                HorizontalLayout {
+                    spacing: 6px;
+                    for e[i] in root.grupo-estilos: Miniatura {
+                        alto: 66px;
+                        horizontal-stretch: 1; min-width: 0px; preferred-width: 0px;
+                        imagen: e.imagen; nombre: e.nombre; marcado: i == root.grupo-estilo;
+                        pulsado => { root.cambiar-grupo("estilo", i); }
+                    }
+                }
+                Texto { text: "Carpetas de tu escritorio"; font-weight: 600; }
+                ScrollView {
+                    vertical-stretch: 1;
+                    content-width: self.width;
+                    VerticalLayout {
+                        alignment: start;
+                        for c in root.carpetas: Pulsable {
+                            height: 32px; border-radius: 6px;
+                            background: self.encima ? Tema.tarjeta : transparent;
+                            etiqueta: c.nombre; marcable: true; marcado: c.dentro;
+                            pulsado => { root.marcar(c.nombre, !c.dentro); }
+                            HorizontalLayout {
+                                padding-left: 6px; padding-right: 14px; spacing: 10px;
+                                VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        width: 17px; height: 17px; border-radius: 4px;
+                                        background: c.dentro ? Tema.acento : transparent;
+                                        border-width: c.dentro ? 0px : 1.5px; border-color: #7a797e;
+                                        if c.dentro: Path { x: 4px; y: 5px; width: 9px; height: 7px; stroke: white; stroke-width: 2px; commands: "M0 4L3 7L9 0"; }
+                                    }
+                                }
+                                Texto { text: c.nombre; overflow: elide; horizontal-stretch: 1; }
+                                if c.otro != "": Texto { text: "en " + c.otro; color: Tema.tenue; font-size: 12px; }
+                            }
+                        }
+                        if root.carpetas.length == 0: Texto { text: "No hay carpetas en tu escritorio."; color: Tema.tenue; }
+                    }
+                }
+                Texto {
+                    text: "Mientras estén agrupadas tampoco salen al abrir «Escritorio» en el Explorador. Vuelven al deshacer el grupo o salir de Vitral.";
+                    color: Tema.tenue; font-size: 12px; wrap: word-wrap;
+                }
+                HorizontalLayout {
+                    alignment: space-between;
+                    Boton { texto: "Deshacer grupo"; pulsado => { root.deshacer-grupo(); } }
+                    Boton { texto: "Listo"; pulsado => { root.ir("grupos"); } }
+                }
+            }
+        }
+    }
+}

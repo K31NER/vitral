@@ -35,6 +35,8 @@ pub const MSJ_RELEER: u32 = WM_APP + 1;
 pub const MSJ_PANEL: u32 = WM_APP + 2;
 pub const MSJ_SALIR: u32 = WM_APP + 3;
 const MSJ_CERRAR_ABIERTO: u32 = WM_APP + 4;
+/// El reloj vuelve a su sitio inicial en este fondo.
+const MSJ_SITIO: u32 = WM_APP + 7;
 const MSJ_BANDEJA: u32 = WM_APP + 5;
 /// Responde cuántas veces se ha dibujado; lo usan las pruebas.
 const MSJ_DIBUJOS: u32 = WM_APP + 6;
@@ -830,7 +832,6 @@ fn menu_widget(v: HWND) {
                 }
                 _ => return,
             }
-            avisar_panel();
             refrescar(false);
         }
         Que::Grupo(id) => {
@@ -852,7 +853,6 @@ fn menu_widget(v: HWND) {
                 }
                 _ => return,
             }
-            avisar_panel();
             refrescar(false);
         }
     }
@@ -915,15 +915,6 @@ fn abrir_panel(pagina: &str) {
     }
 }
 
-/// Si el panel está abierto, que vuelva a leer los ajustes.
-fn avisar_panel() {
-    unsafe {
-        if let Ok(p) = FindWindowW(w!("VitralPanelAviso"), None) {
-            let _ = PostMessageW(Some(p), MSJ_RELEER, WPARAM(0), LPARAM(0));
-        }
-    }
-}
-
 fn alternar_panel() {
     unsafe {
         match FindWindowW(None, TITULO_PANEL) {
@@ -950,7 +941,6 @@ fn menu_bandeja() {
         6 => return salir(),
         _ => return,
     }
-    avisar_panel();
     refrescar(false);
 }
 
@@ -997,7 +987,7 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                 SetTimer(Some(v), T_MINUTO, 10, None);
                 return LRESULT(1);
             }
-            MSJ_RELEER | MSJ_SALIR | MSJ_PANEL if InSendMessage().as_bool() => {
+            MSJ_RELEER | MSJ_SALIR | MSJ_PANEL | MSJ_SITIO if InSendMessage().as_bool() => {
                 let _ = PostMessageW(Some(v), m, w, l);
             }
             WM_DISPLAYCHANGE => {
@@ -1007,6 +997,16 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                 SetTimer(Some(v), T_PANTALLA, 600, None);
             }
             MSJ_RELEER => releer(),
+            MSJ_SITIO => {
+                con(|a| {
+                    let fondo = a.fondo.clone().unwrap_or_default();
+                    a.guardar_ajustes(|x| {
+                        x.ultima = None;
+                        x.posiciones.remove(&fondo);
+                    });
+                });
+                refrescar(true);
+            }
             MSJ_PANEL => abrir_panel("--inicio"),
             MSJ_SALIR => salir(),
             MSJ_CERRAR_ABIERTO => {
