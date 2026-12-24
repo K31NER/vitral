@@ -20,6 +20,6 @@ pub fn escena(m: &Momento, hora: &str) -> Escena {
     Escena {
         trazos,
         mascota: Some(SitioMascota { x: marca(p), y: 284.0, giro: 0.0, escala: 5.0 }),
-        caja: Rect::new(1246.0, 42.0, 594.0, 306.0),
+        caja: Rect::new(1240.0, 42.0, 600.0, 306.0),
     }
 }

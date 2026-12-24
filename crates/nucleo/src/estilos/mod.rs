@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 mod cifras;
 mod cornisa;
+pub mod grupo;
 mod orbita;
 mod paseo;
 mod pixel;

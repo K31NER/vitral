@@ -3,14 +3,17 @@ mod ajustes;
 mod escena;
 mod estilos;
 mod fondo;
+mod grupos;
 mod mascota;
 mod momento;
 mod zonas;
 
 pub use ajustes::Ajustes;
 pub use escena::*;
+pub use estilos::grupo::{componer_abierto, componer_grupo, junto_a};
 pub use estilos::{Estilo, Opciones, componer};
 pub use fondo::fondo_activo;
-pub use mascota::claude;
+pub use grupos::{EstiloGrupo, Grupo, Grupos, MAX_CARPETAS};
+pub use mascota::{Pose, claude, imagen_mascota};
 pub use momento::{Actividad, Momento};
 pub use zonas::colocar;

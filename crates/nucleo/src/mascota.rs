@@ -1,5 +1,6 @@
 //! Claude, la mascota por defecto. Dibujo propio a base de rectángulos.
 use crate::{Actividad, Color, Rect, Trazo, escena::camino};
+use std::path::{Path, PathBuf};
 
 /// Trazos con los pies en (0, 0). `paso` levanta dos patas, para el paseo del minuto.
 pub fn claude(a: Actividad, paso: bool) -> Vec<Trazo> {
@@ -71,4 +72,39 @@ pub fn claude(a: Actividad, paso: bool) -> Vec<Trazo> {
         }
     }
     t
+}
+
+/// Cada dibujo de un set de mascota propio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pose {
+    Base,
+    Duerme,
+    Cafe,
+    Trabaja,
+    Come,
+    Musica,
+    Camina,
+}
+
+impl Pose {
+    pub const TODAS: [Pose; 7] =
+        [Pose::Base, Pose::Duerme, Pose::Cafe, Pose::Trabaja, Pose::Come, Pose::Musica, Pose::Camina];
+    pub fn archivo(self) -> &'static str {
+        ["base", "duerme", "cafe", "trabaja", "come", "musica", "camina"][self as usize]
+    }
+}
+
+impl From<Actividad> for Pose {
+    fn from(a: Actividad) -> Self {
+        [Pose::Duerme, Pose::Cafe, Pose::Trabaja, Pose::Come, Pose::Musica][a as usize]
+    }
+}
+
+/// PNG de una mascota propia; sin esa pose, la base. `None` significa usar a Claude.
+pub fn imagen_mascota(id: &str, pose: Pose, datos: &Path) -> Option<PathBuf> {
+    if id == "claude" || id.is_empty() || id.contains(['\\', '/', ':']) || id.starts_with('.') {
+        return None;
+    }
+    let c = datos.join("mascotas").join(id);
+    [pose, Pose::Base].into_iter().map(|p| c.join(format!("{}.png", p.archivo()))).find(|r| r.is_file())
 }
