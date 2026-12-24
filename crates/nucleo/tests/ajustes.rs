@@ -1,0 +1,71 @@
+use std::{fs, path::PathBuf};
+use vitral_nucleo::{Ajustes, Estilo, fondo_activo};
+
+fn carpeta(n: &str) -> PathBuf {
+    let c = std::env::temp_dir().join(format!("vitral-ajustes-{n}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&c);
+    c
+}
+
+#[test]
+fn iniciales_sin_archivo() {
+    let (a, roto) = Ajustes::leer(&carpeta("vacia"));
+    assert!(roto.is_none());
+    assert_eq!((a.estilo, a.detalle, a.tamano), (Estilo::Pixel, 0xe07a55, 100));
+    assert!(a.visible && a.fecha && a.mascota_visible && !a.bloqueado && !a.h24);
+    assert_eq!(a.mascota, "claude");
+}
+
+#[test]
+fn guardar_y_leer() {
+    let c = carpeta("ida");
+    let mut a = Ajustes { estilo: Estilo::Orbita, tamano: 85, h24: true, ..Default::default() };
+    a.recordar(Some(r"C:\fondos\F40 «rojo».json"), (1290.0, 50.5));
+    a.guardar(&c).unwrap();
+    assert_eq!(Ajustes::leer(&c).0, a);
+    a.guardar(&c).unwrap(); // sobre uno que ya existe
+}
+
+#[test]
+fn danado_se_aparta() {
+    let c = carpeta("roto");
+    fs::create_dir_all(&c).unwrap();
+    fs::write(c.join("ajustes.toml"), "esto = = no").unwrap();
+    let (a, roto) = Ajustes::leer(&c);
+    assert_eq!(a, Ajustes::default());
+    assert_eq!(fs::read_to_string(roto.unwrap()).unwrap(), "esto = = no");
+    assert!(!c.join("ajustes.toml").exists());
+}
+
+#[test]
+fn campos_ausentes_o_desconocidos() {
+    let c = carpeta("campos");
+    fs::create_dir_all(&c).unwrap();
+    fs::write(c.join("ajustes.toml"), "tamano = 5\nfuturo = 'x'\n").unwrap();
+    let (a, roto) = Ajustes::leer(&c);
+    assert!(roto.is_none());
+    assert_eq!((a.tamano, a.estilo), (60, Estilo::Pixel));
+    fs::write(c.join("ajustes.toml"), "tamano = 200").unwrap();
+    assert_eq!(Ajustes::leer(&c).0.tamano, 130);
+}
+
+#[test]
+fn posicion_por_fondo() {
+    let mut a = Ajustes::default();
+    assert_eq!(a.posicion(Some("x")), None);
+    a.recordar(Some("x"), (1.0, 2.0));
+    a.recordar(Some("y"), (3.0, 4.0));
+    assert_eq!(a.posicion(Some("x")), Some((1.0, 2.0)));
+    assert_eq!(a.posicion(Some("nuevo")), Some((3.0, 4.0)));
+    assert_eq!(a.posicion(None), Some((3.0, 4.0)));
+}
+
+#[test]
+fn fondo_de_wallpaper_engine() {
+    let j = r#"{"?installdirectory":"C:/x","ana":{"general":{
+        "wallpaperconfigscreensaver":{"selectedwallpapers":{"Monitor0":{"file":"MAL"}}},
+        "wallpaperconfig":{"selectedwallpapers":{"Monitor0":{"file":"C:/f/scene.pkg"}}}}}}"#;
+    assert_eq!(fondo_activo(j).as_deref(), Some("C:/f/scene.pkg"));
+    assert_eq!(fondo_activo("{roto"), None);
+    assert_eq!(fondo_activo(r#"{"ana":{"general":{}}}"#), None);
+}
