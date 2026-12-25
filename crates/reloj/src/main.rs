@@ -1,15 +1,18 @@
 //! Vitral: reloj y grupos de carpetas sobre el escritorio.
 #![windows_subsystem = "windows"]
 mod app;
+mod clima;
 mod iconos;
+mod musica;
 mod ocultar;
 mod pintor;
 mod sistema;
+mod sonido;
 mod tiempo;
 
 use std::path::PathBuf;
 use windows::Win32::Foundation::*;
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoTaskMemFree};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, CoInitializeEx, CoTaskMemFree};
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -48,12 +51,29 @@ fn main() -> Result<()> {
                 ..Default::default()
             });
         }
+        if orden == "--sonar" {
+            // En un hilo aparte: este, sin atender mensajes, dejaría esperando al reproductor
+            let args: Vec<HSTRING> = args.map(HSTRING::from).collect();
+            let hilo = std::thread::spawn(move || {
+                CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+                sonido::sonar(&args)
+            });
+            return hilo.join().unwrap_or(Ok(()));
+        }
         let escritorio = carpeta(&FOLDERID_Desktop)?;
         // `VITRAL_DATOS` sirve para probar sin tocar los ajustes de verdad
         let datos = match std::env::var_os("VITRAL_DATOS") {
             Some(d) => d.into(),
             None => carpeta(&FOLDERID_RoamingAppData)?.join("Vitral"),
         };
+        if orden == "--clima" {
+            if clima::actualizar(&datos)
+                && let Ok(v) = FindWindowW(app::CLASE_VIGIA, None)
+            {
+                PostMessageW(Some(v), app::MSJ_CLIMA, WPARAM(0), LPARAM(0))?;
+            }
+            return Ok(());
+        }
         let _unica = CreateMutexW(None, false, w!("Vitral.Reloj"))?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
             let m = if mostrar { app::MSJ_SALIR } else { app::MSJ_PANEL };

@@ -36,8 +36,8 @@ slint::include_modules!();
 const TITULO: PCWSTR = w!("Panel de Vitral");
 const COLORES: [u32; 5] = [0xe07a55, 0xd8303c, 0xf2c14e, 0x8fc7e8, 0xf3f1ec];
 const MSJ_RELEER: u32 = WM_APP + 1;
-const PAGINAS: [&str; 3] = ["pendientes", "puertos", "equipo"];
 const MSJ_SITIO: u32 = WM_APP + 7;
+const MSJ_PROBAR: u32 = WM_APP + 12;
 
 struct Estado {
     datos: PathBuf,
@@ -46,14 +46,22 @@ struct Estado {
     grupos: Grupos,
     otros: Widgets,
     tareas: Vec<Tarea>,
+    fechas: Fechas,
+    /// Ciudad a medio escribir: se guarda al parar, para no buscar cada letra.
+    ciudad: Option<String>,
+    escribiendo: Timer,
     /// El widget de la página abierta.
     cual: Cual,
     /// Color elegido que falta por guardar, con su destino.
     color: Option<(String, u32)>,
+    /// El de énfasis de Windows la última vez que se miró.
+    windows: Option<u32>,
     grupo: u32,
     aviso: Timer,
     /// Mensaje para enseñar la próxima vez que se repinte.
     pendiente: Cell<Option<String>>,
+    /// El sonido que se está escuchando.
+    oyendo: Option<(String, std::process::Child)>,
 }
 type Comun = Rc<RefCell<Estado>>;
 
@@ -66,8 +74,23 @@ fn carpeta(id: &GUID) -> PathBuf {
     }
 }
 
+/// El color de énfasis elegido en Windows.
+fn color_de_windows() -> Option<u32> {
+    use windows::Win32::System::Registry::*;
+    let (mut c, mut n) = (0u32, 4u32);
+    let clave = w!(r"Software\Microsoft\Windows\DWM");
+    let destino = Some((&raw mut c).cast());
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, clave, w!("AccentColor"), RRF_RT_REG_DWORD, None, destino, Some(&mut n))
+    };
+    r.is_ok().then(|| acento(c))
+}
+
 /// Para enseñar cada widget sin tener que preguntar a Windows.
-fn ejemplo(tareas: &[Tarea]) -> Datos {
+fn ejemplo(tareas: &[Tarea], fechas: &Fechas, ciudad: &str) -> Datos {
+    let hoy = hoy();
+    let futura = |nombre: &str, dias| Cuenta { nombre: nombre.into(), fecha: hoy.sumar(dias).texto() };
+    let dia = |n: i32| hoy.sumar(n).dia_semana();
     let t = |texto: &str, hecha| Tarea { texto: texto.into(), hecha };
     let p = |puerto, programa: &str, proyecto: &str| Puerto {
         puerto,
@@ -81,7 +104,56 @@ fn ejemplo(tareas: &[Tarea]) -> Datos {
         tareas: if tareas.is_empty() { inventadas.into() } else { tareas.into() },
         puertos: vec![p(5173, "node", "tienda"), p(8000, "python", "api"), p(5432, "postgres", "")],
         equipo: Equipo { bateria: Some(76), memoria: 52, disco: 81 },
+        hoy,
+        fechas: if fechas.proximas(hoy).is_empty() {
+            Fechas { fechas: vec![futura("Vacaciones", 12), futura("Cumpleaños", 25)] }
+        } else {
+            fechas.clone()
+        },
+        musica: Musica {
+            titulo: "Una canción".into(),
+            artista: "Quien la canta".into(),
+            suena: true,
+            ..Default::default()
+        },
+        ciudad: if ciudad.is_empty() { "Tu ciudad".into() } else { ciudad.into() },
+        clima: Some(Clima {
+            ahora: 21,
+            codigo: 2,
+            de_dia: true,
+            horas: vec![(14, 21), (16, 23), (18, 22), (20, 19), (22, 17), (0, 16)],
+            dias: vec![(dia(1), 22), (dia(2), 24), (dia(3), 19), (dia(4), 18)],
+            ..Default::default()
+        }),
+        ..Default::default()
     }
+}
+
+fn hoy() -> Fecha {
+    let h = unsafe { GetLocalTime() };
+    Fecha::new(h.wYear as i32, h.wMonth as u8, h.wDay as u8)
+}
+
+/// La lista de sonidos: los de Windows que estén en este equipo y el del usuario.
+fn sonidos(a: &Ajustes) -> Vec<SonidoVista> {
+    let v = |id: &str, nombre: &str| SonidoVista { id: id.into(), nombre: nombre.into() };
+    let propio = match a.nombre_propio() {
+        n if n.is_empty() => "Elegir un archivo de audio…".into(),
+        n => n,
+    };
+    let mut l = vec![v("no", "Sin sonido"), v("", "Tuyo"), v("propio", &propio)];
+    let media = media();
+    for (titulo, grupo) in SONIDOS {
+        let hay: Vec<_> = grupo.iter().filter(|s| media.join(format!("{}.wav", s.0)).is_file()).collect();
+        if !hay.is_empty() {
+            l.push(v("", titulo));
+            l.extend(hay.into_iter().map(|s| v(s.0, s.1)));
+        }
+    }
+    l
+}
+fn media() -> PathBuf {
+    carpeta(&FOLDERID_Windows).join("Media")
 }
 
 fn avisar(mensaje: u32) {
@@ -123,6 +195,37 @@ fn poner<T: Clone + PartialEq + 'static>(actual: ModelRc<T>, nuevas: Vec<T>, cam
 }
 
 impl Estado {
+    fn alto(&self, pagina: &str) -> f32 {
+        match pagina {
+            "widget" if self.cual == Cual::Clima => 652.0,
+            "widget" if self.cual == Cual::Musica => 702.0,
+            "widget" => 602.0,
+            _ => 664.0,
+        }
+    }
+    fn callar(&mut self) {
+        if let Some((_, mut h)) = self.oyendo.take() {
+            let _ = h.kill();
+            let _ = h.wait();
+        }
+    }
+    /// Suena una vez, en el mismo proceso aparte que usan las alarmas.
+    fn escuchar(&mut self, id: &str) {
+        let antes = self.oyendo.as_ref().map(|o| o.0.clone());
+        self.callar();
+        if antes.as_deref() == Some(id) {
+            return;
+        }
+        let Some(ruta) = ruta_sonido(id, &self.ajustes.sonido_propio, &media()) else { return };
+        let vitral = std::env::current_exe().unwrap_or_default().with_file_name("vitral.exe");
+        let mut c = std::process::Command::new(vitral);
+        c.arg("--sonar").arg(ruta).arg(self.ajustes.volumen.to_string());
+        c.arg(std::process::id().to_string()).arg("una");
+        match c.spawn() {
+            Ok(h) => self.oyendo = Some((id.into(), h)),
+            Err(_) => self.pendiente.set(Some("No se ha podido escuchar.".into())),
+        }
+    }
     fn anotar(&self, roto: Option<PathBuf>) {
         if let Some(r) = roto {
             let nombre = r.file_name().unwrap_or_default().to_string_lossy().into_owned();
@@ -130,6 +233,7 @@ impl Estado {
         }
     }
     fn releer(&mut self) {
+        self.windows = color_de_windows();
         if let Ok((a, roto)) = Ajustes::leer(&self.datos) {
             self.ajustes = a;
             self.anotar(roto);
@@ -146,6 +250,10 @@ impl Estado {
             self.tareas = p.tareas;
             self.anotar(roto);
         }
+        if let Ok((f, roto)) = Fechas::leer(&self.datos, hoy()) {
+            self.fechas = f;
+            self.anotar(roto);
+        }
     }
     fn cambiar_otros(&mut self, f: impl FnOnce(&mut Widgets)) {
         match Widgets::cambiar(&self.datos, f) {
@@ -157,14 +265,22 @@ impl Estado {
             Err(_) => self.pendiente.set(Some("No se ha podido guardar el cambio.".into())),
         }
     }
-    /// `reloj`, `widget` (el de la página abierta) o `todos`.
+    /// `reloj`, `widget` (el de la página abierta), `todos` o `windows`, que es todos y seguir al de Windows.
+    /// Elegir cualquier otro color a mano deja de seguirlo.
     fn guardar_color(&mut self, destino: &str, c: u32) {
-        if destino != "widget" {
-            self.cambiar_ajustes(|a| a.detalle = c);
+        let sigue = destino == "windows";
+        let c = if sigue { color_de_windows().unwrap_or(c) } else { c };
+        if destino != "widget" || self.ajustes.color_windows {
+            self.cambiar_ajustes(|a| {
+                a.color_windows = sigue;
+                if destino != "widget" {
+                    a.detalle = c;
+                }
+            });
         }
         let cuales = match destino {
             "widget" => vec![self.cual],
-            "todos" => Cual::TODOS.into(),
+            "todos" | "windows" => Cual::TODOS.into(),
             _ => return,
         };
         self.cambiar_otros(|w| cuales.into_iter().for_each(|x| w.de_mut(x).detalle = c));
@@ -178,6 +294,14 @@ impl Estado {
                 avisar(MSJ_RELEER);
             }
             Err(_) => self.pendiente.set(Some("No se ha podido guardar el cambio.".into())),
+        }
+    }
+    fn guardar_ciudad(&mut self) {
+        self.escribiendo.stop();
+        if let Some(c) = self.ciudad.take()
+            && c.trim() != self.ajustes.ciudad
+        {
+            self.cambiar_ajustes(|a| a.ciudad = c.trim().to_string());
         }
     }
     fn cambiar_grupos(&mut self, f: impl FnOnce(&mut Grupos)) {
@@ -265,8 +389,14 @@ impl Estado {
         ui.set_detalle(color(a.detalle));
         let iguales = Cual::TODOS.into_iter().all(|c| self.otros.de(c).detalle == a.detalle);
         ui.set_detalle_comun(iguales);
+        let suyo = self.windows;
+        ui.set_hay_windows(suyo.is_some());
+        ui.set_color_windows(color(suyo.unwrap_or_default()));
+        // Blanco como en Windows, salvo sobre un color muy claro
+        ui.set_logo_windows(color(if luz(suyo.unwrap_or_default()) > 0.35 { 0x14110f } else { 0xffffff }));
+        ui.set_sigue_windows(a.color_windows);
 
-        let datos = ejemplo(&self.tareas);
+        let datos = ejemplo(&self.tareas, &self.fechas, &a.ciudad);
         let dibujo = |c, a: &AjusteWidget| svg(a_svg(&componer_widget(c, a, false, &datos).0, a.detalle, &[]));
         let otros = Cual::TODOS
             .into_iter()
@@ -274,7 +404,7 @@ impl Estado {
                 let a = self.otros.de(c);
                 let compacto = if a.compacto { ", compacto" } else { "" };
                 OtroVista {
-                    pagina: PAGINAS[c as usize].into(),
+                    pagina: c.clave().into(),
                     nombre: c.nombre().into(),
                     nota: format!("Estilo {}{compacto}", c.estilos()[a.estilo as usize].0).into(),
                     imagen: dibujo(c, a),
@@ -291,10 +421,26 @@ impl Estado {
             })
             .collect();
         poner(ui.get_otro_estilos(), estilos, |x| ui.set_otro_estilos(x));
+        ui.set_pagina_otro(self.cual.clave().into());
+        ui.set_ciudad(self.ciudad.as_ref().unwrap_or(&a.ciudad).as_str().into());
+        ui.set_funciones(a.funciones);
+        ui.set_lado(a.lado as i32);
+        ui.set_pila(a.pila);
+        ui.set_volumen(a.volumen.into());
+        ui.set_posponer(a.posponer.into());
+        let (alarma, cuenta) = (a.nombre_sonido(Funcion::Alarma), a.nombre_sonido(Funcion::Temporizador));
+        ui.set_sonidos_nota(format!("{alarma} y {cuenta}").into());
+        let elegidos = [a.sonido_alarma.as_str(), &a.sonido_temporizador].map(Into::into).into();
+        poner(ui.get_sonidos_elegidos(), elegidos, |x| ui.set_sonidos_elegidos(x));
+        poner(ui.get_sonidos(), sonidos(a), |x| ui.set_sonidos(x));
+        ui.set_animaciones(a.animaciones);
+        ui.set_movimiento(a.movimiento as i32);
         ui.set_otro_nombre(self.cual.nombre().into());
         ui.set_otro_estilo(w.estilo.into());
         ui.set_otro_visible(w.visible);
         ui.set_otro_compacto(w.compacto);
+        ui.set_otro_caratula(w.caratula);
+        ui.set_otro_pausa(w.pausa);
         ui.set_otro_detalle(color(w.detalle));
         ui.set_tamano(a.tamano.into());
         ui.set_h24(a.h24);
@@ -329,7 +475,8 @@ impl Estado {
                         .unwrap_or_default()
                 } else {
                     let (a, paso) = de_claude(p);
-                    svg(a_svg(&sola, 0, &vitral_nucleo::claude(a, paso)))
+                    let trazos = if p == Pose::Alarma { claude_alarma() } else { vitral_nucleo::claude(a, paso) };
+                    svg(a_svg(&sola, 0, &trazos))
                 };
                 PoseVista { nombre: nombre.into(), nota: nota.into(), imagen, propia: suya && archivo.is_file() }
             })
@@ -371,6 +518,7 @@ fn horario(p: Pose) -> (&'static str, &'static str) {
         Pose::Come => ("Come", "1 a 2 p. m."),
         Pose::Musica => ("Música", "6 a 11 p. m."),
         Pose::Camina => ("Camina", "Al cambiar el minuto"),
+        Pose::Alarma => ("Alarma", "Cuando suena"),
     }
 }
 fn de_claude(p: Pose) -> (Actividad, bool) {
@@ -379,7 +527,7 @@ fn de_claude(p: Pose) -> (Actividad, bool) {
         Pose::Cafe => (Actividad::Cafe, false),
         Pose::Come => (Actividad::Come, false),
         Pose::Musica => (Actividad::Musica, false),
-        Pose::Base | Pose::Trabaja => (Actividad::Trabaja, false),
+        Pose::Base | Pose::Trabaja | Pose::Alarma => (Actividad::Trabaja, false),
         Pose::Camina => (ahora().actividad(), true),
     }
 }
@@ -405,29 +553,32 @@ fn sitio_en_pantalla(alto: f32) -> PhysicalPosition {
     PhysicalPosition::new(x.max(r.left), (r.bottom - ((alto + 12.0) * k) as i32).max(r.top))
 }
 
-fn alto(pagina: &str) -> f32 {
-    match pagina {
-        "inicio" => 556.0,
-        p if p == "widget" || PAGINAS.contains(&p) => 602.0,
-        _ => 664.0,
-    }
-}
-
-fn ir(ui: &Principal, estado: &Comun, pagina: &str) {
-    let antes = alto(&ui.get_pagina());
-    ui.set_mensaje("".into());
-    ui.set_eligiendo("".into());
-    if let Some(i) = PAGINAS.iter().position(|p| *p == pagina) {
-        estado.borrow_mut().cual = Cual::TODOS[i];
-        ui.set_pagina("widget".into());
-    } else {
-        ui.set_pagina(pagina.into());
-    }
-    let cambio = (antes - alto(pagina)) * ui.window().scale_factor();
+/// Tras cambiar de alto, el borde de abajo se queda donde estaba.
+fn acomodar(ui: &Principal, antes: f32, ahora: f32) {
+    let cambio = (antes - ahora) * ui.window().scale_factor();
     let p = ui.window().position();
     if cambio != 0.0 {
         ui.window().set_position(PhysicalPosition::new(p.x, (p.y + cambio as i32).max(0)));
     }
+}
+fn de_clave(t: &str) -> Option<Cual> {
+    Cual::TODOS.into_iter().find(|c| c.clave() == t)
+}
+
+fn ir(ui: &Principal, estado: &Comun, pagina: &str) {
+    estado.borrow_mut().guardar_ciudad();
+    estado.borrow_mut().callar();
+    ui.set_oyendo("".into());
+    let antes = estado.borrow().alto(&ui.get_pagina());
+    ui.set_mensaje("".into());
+    ui.set_eligiendo("".into());
+    if let Some(c) = de_clave(pagina) {
+        estado.borrow_mut().cual = c;
+        ui.set_pagina("widget".into());
+    } else {
+        ui.set_pagina(pagina.into());
+    }
+    acomodar(ui, antes, estado.borrow().alto(&ui.get_pagina()));
     estado.borrow_mut().releer();
     estado.borrow().mostrar(ui);
 }
@@ -464,21 +615,45 @@ fn conectar(ui: &Principal, estado: &Comun) {
         let n: usize = valor.parse().unwrap_or(0);
         match clave.as_str() {
             // Se arrastra: guarda como mucho cada 50 ms
-            "tamano" => {
-                ui.set_tamano(n as i32);
+            "tamano" | "volumen" => {
+                if clave == "tamano" {
+                    ui.set_tamano(n as i32);
+                } else {
+                    ui.set_volumen(n as i32);
+                }
                 let e2 = e.clone();
                 let e = e.borrow();
                 if !e.aviso.running() {
                     let debil = ui.as_weak();
                     e.aviso.start(TimerMode::SingleShot, Duration::from_millis(50), move || {
-                        let t = debil.unwrap().get_tamano() as u8;
-                        e2.borrow_mut().cambiar_ajustes(|a| a.tamano = t);
+                        let ui = debil.unwrap();
+                        let (t, v) = (ui.get_tamano() as u8, ui.get_volumen() as u8);
+                        e2.borrow_mut().cambiar_ajustes(|a| (a.tamano, a.volumen) = (t, v));
                     });
                 }
                 return;
             }
+            "ciudad" => {
+                ui.set_ciudad(valor.clone());
+                let (debil, e2) = (ui.as_weak(), e.clone());
+                let mut e = e.borrow_mut();
+                e.ciudad = Some(valor.to_string());
+                e.escribiendo.start(TimerMode::SingleShot, Duration::from_millis(900), move || {
+                    e2.borrow_mut().guardar_ciudad();
+                    if let Some(ui) = debil.upgrade() {
+                        e2.borrow().mostrar(&ui);
+                    }
+                });
+                return;
+            }
             "sitio" => {
                 avisar(MSJ_SITIO);
+                return;
+            }
+            "probar" => {
+                e.borrow_mut().callar();
+                ui.set_oyendo("".into());
+                avisar(MSJ_PROBAR);
                 return;
             }
             "arranque" => {
@@ -491,8 +666,21 @@ fn conectar(ui: &Principal, estado: &Comun) {
                 "estilo" => a.estilo = Estilo::TODOS[n.min(4)],
                 "h24" => a.h24 = si,
                 "fecha" => a.fecha = si,
+                "funciones" => a.funciones = si,
                 "visible" => a.visible = si,
+                "lado" => {
+                    let nuevo = Lado::TODOS[n.min(4)];
+                    // La primera vez en Libre sigue como estaba
+                    if nuevo == Lado::Libre && a.libre.is_none() {
+                        a.pila = a.en_pila();
+                    }
+                    a.lado = nuevo;
+                }
+                "pila" => a.pila = si,
+                "posponer" => a.posponer = n as u8,
                 "bloqueado" => a.bloqueado = si,
+                "animaciones" => a.animaciones = si,
+                "movimiento" => a.movimiento = Movimiento::TODOS[n.min(2)],
                 "mascota-visible" => a.mascota_visible = si,
                 "mascota" => a.mascota = valor.to_string(),
                 _ => {}
@@ -500,16 +688,52 @@ fn conectar(ui: &Principal, estado: &Comun) {
         }
         e.borrow().mostrar(&ui)
     });
+    al!(on_elegir_sonido, |ui, e, id| {
+        ui.set_mensaje("".into());
+        if id == "propio" && e.borrow().ajustes.sonido_propio.is_empty() {
+            return ui.invoke_oir(id);
+        }
+        let de_alarma = ui.get_sonido_de() == 0;
+        e.borrow_mut().cambiar_ajustes(|a| {
+            *(if de_alarma { &mut a.sonido_alarma } else { &mut a.sonido_temporizador }) = id.to_string();
+        });
+        e.borrow().mostrar(&ui)
+    });
+    al!(on_oir, |ui, e, id| {
+        ui.set_mensaje("".into());
+        if id != "propio" {
+            e.borrow_mut().escuchar(&id);
+            let oyendo = e.borrow().oyendo.as_ref().map(|o| o.0.clone()).unwrap_or_default();
+            ui.set_oyendo(oyendo.into());
+            return e.borrow().mostrar(&ui);
+        }
+        let d = rfd::FileDialog::new()
+            .set_title("Elige un archivo de audio")
+            .add_filter("Audio", &["wav", "mp3", "m4a", "wma", "flac", "aac"])
+            .pick_file();
+        let Some(ruta) = d.and_then(|r| r.to_str().map(String::from)) else { return };
+        let de_alarma = ui.get_sonido_de() == 0;
+        e.borrow_mut().cambiar_ajustes(|a| {
+            a.sonido_propio = ruta;
+            *(if de_alarma { &mut a.sonido_alarma } else { &mut a.sonido_temporizador }) = "propio".into();
+        });
+        // Se oye enseguida, para saber que es el que se quería
+        e.borrow_mut().callar();
+        e.borrow_mut().escuchar("propio");
+        e.borrow().mostrar(&ui)
+    });
     al!(on_cambiar_otro, |ui, e, pagina, clave, valor| {
-        let Some(i) = PAGINAS.iter().position(|p| pagina == **p) else { return };
+        let Some(c) = de_clave(&pagina) else { return };
         if clave == "sitio" {
-            return avisar_con(MSJ_SITIO, i + 1);
+            return avisar_con(MSJ_SITIO, c as usize + 1);
         }
         e.borrow_mut().cambiar_otros(|w| {
-            let a = w.de_mut(Cual::TODOS[i]);
+            let a = w.de_mut(c);
             match clave.as_str() {
                 "visible" => a.visible = valor == "1",
                 "compacto" => a.compacto = valor == "1",
+                "caratula" => a.caratula = valor == "1",
+                "pausa" => a.pausa = valor == "1",
                 _ => a.estilo = valor.parse().unwrap_or(0).min(3),
             }
         });
@@ -696,16 +920,21 @@ fn main() -> Result<(), slint::PlatformError> {
         grupos: Grupos::default(),
         otros: Widgets::default(),
         tareas: vec![],
+        fechas: Fechas::default(),
+        ciudad: None,
+        escribiendo: Timer::default(),
         cual: Cual::Pendientes,
         color: None,
+        windows: None,
         grupo: 0,
         aviso: Timer::default(),
         pendiente: Cell::new(None),
+        oyendo: None,
     }));
     let ui = Principal::new()?;
-    let otra = PAGINAS.iter().position(|p| pide(&format!("--{p}")));
-    if let Some(i) = otra {
-        estado.borrow_mut().cual = Cual::TODOS[i];
+    let otra = Cual::TODOS.into_iter().find(|c| pide(&format!("--{}", c.clave())));
+    if let Some(c) = otra {
+        estado.borrow_mut().cual = c;
     }
     let pagina = if otra.is_some() {
         "widget"
@@ -720,7 +949,7 @@ fn main() -> Result<(), slint::PlatformError> {
     estado.borrow_mut().releer();
     estado.borrow().mostrar(&ui);
     conectar(&ui, &estado);
-    ui.window().set_position(sitio_en_pantalla(alto(pagina)));
+    ui.window().set_position(sitio_en_pantalla(estado.borrow().alto(pagina)));
     ui.show()?;
     seguir_cursor(&ui);
 
@@ -741,18 +970,31 @@ fn main() -> Result<(), slint::PlatformError> {
     let (debil, comun) = (ui.as_weak(), estado.clone());
     vigilar.start(TimerMode::Repeated, Duration::from_millis(500), move || {
         let mut e = comun.borrow_mut();
+        // Lo que se escuchaba ha terminado solo
+        if e.oyendo.as_mut().is_some_and(|o| !matches!(o.1.try_wait(), Ok(None))) {
+            e.oyendo = None;
+            if let Some(ui) = debil.upgrade() {
+                ui.set_oyendo("".into());
+            }
+        }
         if e.aviso.running() {
             return;
         }
-        let antes = (e.ajustes.clone(), e.grupos.clone(), e.otros.clone(), e.tareas.clone());
+        let foto = |e: &Estado| {
+            (e.ajustes.clone(), e.grupos.clone(), e.otros.clone(), e.tareas.clone(), e.fechas.clone(), e.windows)
+        };
+        let antes = foto(&e);
         e.releer();
-        if antes != (e.ajustes.clone(), e.grupos.clone(), e.otros.clone(), e.tareas.clone())
+        if antes != foto(&e)
             && let Some(ui) = debil.upgrade()
         {
             e.mostrar(&ui);
         }
     });
-    ui.run()
+    let fin = ui.run();
+    estado.borrow_mut().guardar_ciudad();
+    estado.borrow_mut().callar();
+    fin
 }
 
 #[cfg(test)]

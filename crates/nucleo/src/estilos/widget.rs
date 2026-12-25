@@ -1,4 +1,5 @@
-//! Los doce aspectos de Pendientes, Puertos y Equipo, y el círculo compacto.
+//! Las tarjetas de los widgets, su forma compacta y los aspectos de Pendientes, Puertos y Equipo.
+use super::nuevos;
 use crate::{
     AjusteWidget, Alinear, Color, Cual, Datos, Escena, Letra, Paso, Puerto, Rect, Tarea, Trazo, escena::camino,
     insignia,
@@ -11,20 +12,33 @@ pub enum Accion {
     Limpiar,
     AbrirPuerto(u16),
     CerrarPuerto(u16),
+    /// Meses que avanza el calendario.
+    Mes(i8),
+    NuevaFecha,
+    /// Sitio en la lista guardada.
+    QuitarFecha(usize),
+    Musica(Orden),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Orden {
+    Anterior,
+    Alternar,
+    Siguiente,
 }
 
 /// Filas que se enseñan como mucho; el resto se cuenta.
-const MAX_FILAS: usize = 12;
+pub(super) const MAX_FILAS: usize = 12;
 /// Aire alrededor de la tarjeta.
-const M: f32 = 4.0;
+pub(super) const M: f32 = 4.0;
 
-const FONDO: Color = Color::Fijo(0x262628d8);
-const BORDE: Color = Color::Fijo(0xffffff2e);
-const TENUE: Color = Color::Fijo(0xaaa8a4ff);
-const RIEL: Color = Color::Fijo(0xffffff1c);
+pub(super) const FONDO: Color = Color::Fijo(0x262628d8);
+pub(super) const BORDE: Color = Color::Fijo(0xffffff2e);
+pub(super) const TENUE: Color = Color::Fijo(0xaaa8a4ff);
+pub(super) const RIEL: Color = Color::Fijo(0xffffff1c);
 
 /// Colores y letra de una tarjeta.
-struct Papel {
+pub(super) struct Papel {
     tinta: Color,
     tenue: Color,
     casilla: Color,
@@ -34,7 +48,10 @@ struct Papel {
     titulo: Letra,
     alto: f32,
 }
-const OSCURO: Papel = Papel {
+pub(super) const MAS: &str = "M8 14H20M14 8V20";
+pub(super) const CRUZ: &str = "M10 10L18 18M18 10L10 18";
+
+pub(super) const OSCURO: Papel = Papel {
     tinta: Color::Tinta,
     tenue: TENUE,
     casilla: Color::Fijo(0x8b8a88ff),
@@ -59,39 +76,53 @@ const NOTA: Papel = Papel {
 const TERMINAL: Papel = Papel { letra: Letra::Mono, titulo: Letra::Mono, alto: 16.0, ..OSCURO };
 
 /// Va colocando cosas de arriba abajo entre `x` y `x + w`.
-struct Hoja<'a> {
-    t: Vec<Trazo>,
-    z: Vec<(Rect, Accion)>,
-    x: f32,
-    y: f32,
-    w: f32,
-    p: &'a Papel,
+pub(super) struct Hoja<'a> {
+    pub t: Vec<Trazo>,
+    pub z: Vec<(Rect, Accion)>,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub p: &'a Papel,
 }
 
 impl Hoja<'_> {
     #[allow(clippy::too_many_arguments)]
-    fn texto(&mut self, x: f32, y: f32, alto: f32, alinear: Alinear, ancho: f32, letra: Letra, color: Color, t: &str) {
+    pub fn texto(
+        &mut self,
+        x: f32,
+        y: f32,
+        alto: f32,
+        alinear: Alinear,
+        ancho: f32,
+        letra: Letra,
+        color: Color,
+        t: &str,
+    ) {
         self.t.push(Trazo::Texto { x, y, alto, alinear, texto: t.into(), ancho, letra, color, tachado: false });
     }
-    fn linea(&mut self, d: &str, k: f32, x: f32, y: f32, grosor: f32, color: Color) {
+    pub fn linea(&mut self, d: &str, k: f32, x: f32, y: f32, grosor: f32, color: Color) {
         self.t.push(Trazo::Camino { pasos: camino(d, k, x, y), relleno: false, grosor, color });
     }
-    fn mas(&mut self, x: f32, y: f32) {
-        self.linea("M8 14H20M14 8V20", 1.0, x, y, 1.8, self.p.tinta);
-        self.z.push((Rect::new(x, y, 28.0, 28.0), Accion::Nueva));
+    /// Un botón de 28 x 28 con un dibujo a línea.
+    pub fn boton(&mut self, d: &str, x: f32, y: f32, a: Accion) {
+        self.linea(d, 1.0, x, y, 1.8, self.p.tinta);
+        self.z.push((Rect::new(x, y, 28.0, 28.0), a));
     }
-    fn titulo(&mut self, t: &str, con_mas: bool) {
+    fn mas(&mut self, x: f32, y: f32) {
+        self.boton(MAS, x, y, Accion::Nueva);
+    }
+    pub fn titulo(&mut self, t: &str, con_mas: bool) {
         self.texto(self.x, self.y + 20.0, 16.0, Alinear::Izquierda, self.w - 40.0, self.p.titulo, self.p.tenue, t);
         if con_mas {
             self.mas(self.x + self.w - 28.0, self.y);
         }
         self.y += 34.0;
     }
-    fn nota_al_pie(&mut self, t: &str) {
+    pub fn nota_al_pie(&mut self, t: &str) {
         self.texto(self.x, self.y + 25.0, 16.0, Alinear::Izquierda, self.w, self.p.letra, self.p.tenue, t);
         self.y += 38.0;
     }
-    fn quedan(&mut self, n: usize) {
+    pub fn quedan(&mut self, n: usize) {
         if n > MAX_FILAS {
             self.nota_al_pie(&format!("y {} más", n - MAX_FILAS));
         }
@@ -131,9 +162,20 @@ impl Hoja<'_> {
         }
     }
 
+    /// La línea de una cápsula: icono, texto y flecha. `sobra` es lo que ocupan los botones de la derecha.
+    pub fn capsula(&mut self, c: Cual, texto: &str, abierto: bool, sobra: f32) {
+        let (x, y, w) = (self.x, self.y, self.w);
+        self.t.extend(icono(c, 26.0 / 24.0, x, y + 1.0, Color::Detalle));
+        let ancho = w - 38.0 - sobra;
+        self.texto(x + 38.0, y + 20.5, 18.0, Alinear::Izquierda, ancho, Letra::Normal, Color::Tinta, texto);
+        let flecha = if abierto { "M1.5 6.5L5 3L8.5 6.5" } else { "M1.5 3.5L5 7L8.5 3.5" };
+        self.linea(flecha, 1.4, x + w - 21.0, y + 7.0, 1.8, Color::Tinta);
+        self.y += if abierto { 36.0 } else { 28.0 };
+    }
+
     fn cruz(&mut self, x: f32, y: f32, p: &Puerto) {
         if p.cerrable {
-            self.linea("M10 10L18 18M18 10L10 18", 1.0, x, y, 1.6, self.p.tinta);
+            self.linea(CRUZ, 1.0, x, y, 1.6, self.p.tinta);
             self.z.push((Rect::new(x, y, 28.0, 28.0), Accion::CerrarPuerto(p.puerto)));
         }
     }
@@ -190,7 +232,7 @@ fn nombre(p: &Puerto) -> &str {
 }
 
 /// Contorno redondeado hacia dentro.
-fn marco(r: Rect, q: f32, color: Color) -> Trazo {
+pub(super) fn marco(r: Rect, q: f32, color: Color) -> Trazo {
     let (x, y, a, b) = (r.x + 1.0, r.y + 1.0, r.x + r.w - 1.0, r.y + r.h - 1.0);
     let c = |x, y| Paso::Arco { rx: q, ry: q, grande: false, horario: true, x, y };
     let pasos = vec![
@@ -209,23 +251,50 @@ fn marco(r: Rect, q: f32, color: Color) -> Trazo {
 }
 
 /// Icono de 24 x 24.
-fn icono(c: Cual, k: f32, x: f32, y: f32, color: Color) -> Vec<Trazo> {
+pub(super) fn icono(c: Cual, k: f32, x: f32, y: f32, color: Color) -> Vec<Trazo> {
     let d = match c {
         Cual::Pendientes => "M3 6.5L5 8.5L8.5 4.5M3 16L5 18L8.5 14M12.5 6.5H21M12.5 16H21",
         Cual::Equipo => "M4.5 18.5A9 9 0 1 1 19.5 18.5M12 13.5L16 9",
         Cual::Puertos => {
             "M5 3.5H19A2 2 0 0 1 21 5.5V8.5A2 2 0 0 1 19 10.5H5A2 2 0 0 1 3 8.5V5.5A2 2 0 0 1 5 3.5ZM5 13.5H19A2 2 0 0 1 21 15.5V18.5A2 2 0 0 1 19 20.5H5A2 2 0 0 1 3 18.5V15.5A2 2 0 0 1 5 13.5ZM7 7H7.1M7 17H7.1M11 7H17M11 17H17"
         }
+        Cual::Calendario => {
+            "M6.5 5H17.5A3 3 0 0 1 20.5 8V17.5A3 3 0 0 1 17.5 20.5H6.5A3 3 0 0 1 3.5 17.5V8A3 3 0 0 1 6.5 5ZM3.5 10H20.5M8 3V6.5M16 3V6.5"
+        }
+        Cual::Musica => {
+            "M9 17.5V5.5L19 3.5V15.5M9 17.5A2.5 2.5 0 1 1 4 17.5A2.5 2.5 0 1 1 9 17.5M19 15.5A2.5 2.5 0 1 1 14 15.5A2.5 2.5 0 1 1 19 15.5"
+        }
+        Cual::Clima => nuevos::LINEA_CLAROS,
+        Cual::Cuenta => "M6 3H18M6 21H18M7.5 3C7.5 9 16.5 15 16.5 21M16.5 3C16.5 9 7.5 15 7.5 21",
     };
     vec![Trazo::Camino { pasos: camino(d, k, x, y), relleno: false, grosor: 2.0 * k, color }]
 }
 
-fn compacto(c: Cual, nota: bool, d: &Datos) -> Escena {
+fn circulo_en(x: f32, y: f32, r: f32) -> Trazo {
+    Trazo::Circulo { x, y, r, relleno: true, grosor: 0.0, color: Color::Detalle }
+}
+
+fn compacto(c: Cual, nota: bool, caratula: bool, pausa: bool, d: &Datos) -> Escena {
     let (x, y) = (36.0, 44.0);
     let circulo = |r, color| Trazo::Circulo { x, y, r, relleno: true, grosor: 0.0, color };
     let (fondo, tinta) = if nota { (Color::Fijo(PAPEL_NOTA), TINTA_NOTA) } else { (FONDO, Color::Detalle) };
     let mut t = vec![circulo(32.0, BORDE), circulo(31.0, fondo)];
-    t.extend(icono(c, 1.25, x - 15.0, y - 15.0, tinta));
+    if c == Cual::Musica && caratula && d.musica.caratula {
+        t.push(Trazo::Imagen { r: Rect::new(x - 32.0, y - 32.0, 64.0, 64.0), giro: 0.0, cual: 0 });
+        t.push(Trazo::Circulo { x, y, r: 31.5, relleno: false, grosor: 1.0, color: Color::Fijo(0xffffff38) });
+    } else {
+        t.extend(icono(c, 1.25, x - 15.0, y - 15.0, tinta));
+    }
+    if c == Cual::Musica && !d.musica.titulo.is_empty() {
+        // Con el ratón encima enseña lo que va a hacer, no cómo está
+        let sobre = pausa && d.sobre_pausa;
+        let r = if sobre { 16.0 } else { 14.0 };
+        t.push(circulo_en(62.0, 18.0, r));
+        let dibujo = if d.musica.suena != sobre { "M1 0V11L10 5.5Z" } else { "M0 0H3.5V11H0ZM6.5 0H10V11H6.5Z" };
+        let k = r / 14.0;
+        let pasos = camino(dibujo, k, 62.0 - 5.0 * k, 18.0 - 5.5 * k);
+        t.push(Trazo::Camino { pasos, relleno: true, grosor: 0.0, color: Color::Sobre });
+    }
     if let Some(n) = insignia(c, d) {
         let w = (n.chars().count() as f32 * 9.5 + 14.0).max(28.0);
         let r = Rect::new(76.0 - w, 4.0, w, 28.0);
@@ -263,6 +332,12 @@ fn lineas(t: &str, largo: usize, maximo: usize) -> Vec<String> {
     v
 }
 
+/// Borde y relleno.
+pub(super) fn tarjeta(r: Rect, radio: f32, borde: Color, fondo: Color) -> Vec<Trazo> {
+    let dentro = Rect::new(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0);
+    vec![Trazo::Rect { r, radio, color: borde }, Trazo::Rect { r: dentro, radio: radio - 1.0, color: fondo }]
+}
+
 /// Si tocarlo lo despliega y lo recoge.
 pub fn se_despliega(c: Cual, a: &AjusteWidget) -> bool {
     a.compacto || (a.estilo == 3 && c != Cual::Equipo)
@@ -272,7 +347,18 @@ pub fn se_despliega(c: Cual, a: &AjusteWidget) -> bool {
 pub fn componer_widget(c: Cual, a: &AjusteWidget, abierto: bool, d: &Datos) -> (Escena, Vec<(Rect, Accion)>) {
     let nota = c == Cual::Pendientes && a.estilo == 1;
     if a.compacto && !abierto {
-        return (compacto(c, nota, d), vec![]);
+        let e = match c {
+            Cual::Calendario | Cual::Clima | Cual::Cuenta => nuevos::etiqueta(c, d),
+            _ => compacto(c, nota, a.caratula, a.pausa, d),
+        };
+        let pausa = c == Cual::Musica && a.pausa && !d.musica.titulo.is_empty();
+        return (
+            e,
+            if pausa { vec![(Rect::new(46.0, 2.0, 32.0, 32.0), Accion::Musica(Orden::Alternar))] } else { vec![] },
+        );
+    }
+    if let Cual::Calendario | Cual::Musica | Cual::Clima | Cual::Cuenta = c {
+        return nuevos::componer(c, a.estilo, abierto, d);
     }
     let medidas = d.equipo.medidas();
     let n = medidas.len() as f32;
@@ -288,7 +374,7 @@ pub fn componer_widget(c: Cual, a: &AjusteWidget, abierto: bool, d: &Datos) -> (
         (Cual::Equipo, 0) => 300.0,
         (Cual::Equipo, 1) => 36.0 + n * 104.0,
         (Cual::Equipo, 2) => 333.0,
-        (Cual::Equipo, _) => 40.0 + n * 146.0 - 22.0,
+        _ => 40.0 + n * 146.0 - 22.0,
     };
     let pastilla = a.estilo == 3;
     let terminal = c == Cual::Puertos && a.estilo == 2;
@@ -333,7 +419,6 @@ pub fn componer_widget(c: Cual, a: &AjusteWidget, abierto: bool, d: &Datos) -> (
         }
         (Cual::Pendientes | Cual::Puertos, 3) => {
             let (x, y, w) = (h.x, h.y, h.w);
-            h.t.extend(icono(c, 26.0 / 24.0, x, y + 1.0, Color::Detalle));
             let texto = match (c, d.tareas.iter().filter(|t| !t.hecha).count(), d.puertos.len()) {
                 (Cual::Pendientes, 0, _) if d.tareas.is_empty() => "Nada pendiente".into(),
                 (Cual::Pendientes, 0, _) => "Todo hecho".into(),
@@ -343,15 +428,11 @@ pub fn componer_widget(c: Cual, a: &AjusteWidget, abierto: bool, d: &Datos) -> (
                 (_, _, 1) => "1 servidor".into(),
                 (_, _, n) => format!("{n} servidores"),
             };
-            h.texto(x + 38.0, y + 20.5, 18.0, Alinear::Izquierda, w - 38.0 - 66.0, Letra::Normal, Color::Tinta, &texto);
-            let flecha = if abierto { "M1.5 6.5L5 3L8.5 6.5" } else { "M1.5 3.5L5 7L8.5 3.5" };
-            h.linea(flecha, 1.4, x + w - 21.0, y + 7.0, 1.8, Color::Tinta);
+            h.capsula(c, &texto, abierto, 66.0);
             if abierto && c == Cual::Pendientes {
                 h.mas(x + w - 64.0, y);
             }
-            h.y += 28.0;
             if abierto {
-                h.y += 8.0;
                 match c {
                     Cual::Pendientes => h.tareas(&d.tareas),
                     _ => h.puertos(&d.puertos, 38.0),
@@ -478,8 +559,7 @@ pub fn componer_widget(c: Cual, a: &AjusteWidget, abierto: bool, d: &Datos) -> (
             22.0
         };
         let fondo = if terminal { Color::Fijo(0x0a0a0bea) } else { FONDO };
-        let dentro = Rect::new(r.x + 1.0, r.y + 1.0, r.w - 2.0, r.h - 2.0);
-        vec![Trazo::Rect { r, radio, color: BORDE }, Trazo::Rect { r: dentro, radio: radio - 1.0, color: fondo }]
+        tarjeta(r, radio, BORDE, fondo)
     };
     t.append(&mut h.t);
     (Escena { trazos: t, mascota: None, caja: Rect::new(0.0, 0.0, r.w + 2.0 * M, r.h + 2.0 * M) }, h.z)

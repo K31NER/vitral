@@ -1,9 +1,13 @@
 use crate::{Alinear, Color, Escena, Letra, Momento, Trazo};
 use serde::{Deserialize, Serialize};
 
+pub mod aviso;
 mod cifras;
 mod cornisa;
+pub mod funciones;
 pub mod grupo;
+pub mod menu;
+mod nuevos;
 mod orbita;
 mod paseo;
 mod pixel;

@@ -1,5 +1,5 @@
-const DIAS: [&str; 7] = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
-const MESES: [&str; 12] = [
+pub(crate) const DIAS: [&str; 7] = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+pub(crate) const MESES: [&str; 12] = [
     "enero",
     "febrero",
     "marzo",

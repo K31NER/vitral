@@ -21,8 +21,32 @@ fn datos(tareas: usize, puertos: usize) -> Datos {
             })
             .collect(),
         equipo: Equipo { bateria: Some(76), memoria: 52, disco: 100 },
+        hoy: HOY,
+        mes: tareas as i32 % 5,
+        fechas: Fechas {
+            fechas: (0..tareas)
+                .map(|i| Cuenta { nombre: format!("{i} {largo}"), fecha: HOY.sumar(i as i32 * 90).texto() })
+                .collect(),
+        },
+        sobre_pausa: false,
+        musica: match tareas {
+            0 => Musica::default(),
+            n => Musica { titulo: largo.into(), artista: largo.into(), suena: n % 2 == 0, caratula: n == 2 },
+        },
+        ciudad: if tareas == 0 { String::new() } else { largo.into() },
+        clima: (tareas > 1).then(|| Clima {
+            ciudad: largo.into(),
+            ahora: -12,
+            codigo: [0, 2, 3, 48, 61, 75, 95][tareas % 7],
+            de_dia: tareas.is_multiple_of(2),
+            horas: (0..6).map(|i| (i * 2, 40 - i as i32 * 9)).collect(),
+            dias: (0..4).map(|i| (i, -12)).collect(),
+            ..Default::default()
+        }),
     }
 }
+// Un viernes
+const HOY: Fecha = Fecha::new(2026, 12, 25);
 fn ajuste(estilo: u8, compacto: bool) -> AjusteWidget {
     AjusteWidget { estilo, compacto, ..Default::default() }
 }
@@ -37,7 +61,15 @@ fn iniciales_ocultos_y_naranjas() {
     for c in Cual::TODOS {
         assert_eq!(
             *w.de(c),
-            AjusteWidget { visible: false, estilo: 0, detalle: 0xe07a55, compacto: false, posicion: None }
+            AjusteWidget {
+                visible: false,
+                estilo: 0,
+                detalle: 0xe07a55,
+                compacto: false,
+                caratula: true,
+                pausa: true,
+                posicion: None
+            }
         );
     }
 }
@@ -90,7 +122,7 @@ fn todo_cabe_en_su_caja() {
                     };
                     for t in &e.trazos {
                         let r = match t {
-                            Trazo::Rect { r, .. } => *r,
+                            Trazo::Rect { r, .. } | Trazo::Degradado { r, .. } | Trazo::Imagen { r, .. } => *r,
                             Trazo::Circulo { x, y, r, .. } => Rect::new(x - r, y - r, 2.0 * r, 2.0 * r),
                             Trazo::Texto { x, y, alto, ancho, alinear, .. } => {
                                 assert!(*ancho > 0.0, "{caso}: texto sin límite");
@@ -117,10 +149,10 @@ fn todo_cabe_en_su_caja() {
 }
 
 #[test]
-fn recogido_no_tiene_botones_y_lleva_numero() {
+fn recogido_solo_tiene_boton_en_musica_y_lleva_numero() {
     let d = datos(3, 4);
     for c in Cual::TODOS {
-        assert!(acciones(c, &ajuste(0, true), false, &d).is_empty());
+        assert_eq!(acciones(c, &ajuste(0, true), false, &d).is_empty(), c != Cual::Musica);
     }
     assert_eq!(insignia(Cual::Pendientes, &d).as_deref(), Some("2"));
     assert_eq!(insignia(Cual::Puertos, &d).as_deref(), Some("4"));
@@ -198,4 +230,184 @@ fn los_puertos_al_azar_no_son_servidores() {
     assert!(servidor("server.exe", ruta, 49151).is_some());
     assert_eq!(servidor("server.exe", ruta, 49152), None);
     assert_eq!(servidor("python.exe", None, 57424), None);
+}
+
+fn textos(c: Cual, a: &AjusteWidget, abierto: bool, d: &Datos) -> Vec<String> {
+    let t = componer_widget(c, a, abierto, d).0.trazos;
+    t.into_iter().filter_map(|t| if let Trazo::Texto { texto, .. } = t { Some(texto) } else { None }).collect()
+}
+fn con_fechas(dias: &[i32]) -> Datos {
+    let c = |d: &i32| Cuenta { nombre: format!("En {d}"), fecha: HOY.sumar(*d).texto() };
+    Datos { hoy: HOY, fechas: Fechas { fechas: dias.iter().map(c).collect() }, ..Default::default() }
+}
+
+#[test]
+fn etiqueta_dice_el_dato_y_que_es() {
+    let e = |c, d: &Datos| textos(c, &ajuste(0, true), false, d);
+    assert_eq!(e(Cual::Calendario, &con_fechas(&[])), ["25", "VIE"]);
+    assert_eq!(e(Cual::Cuenta, &con_fechas(&[7, 3])), ["3", "DÍAS"]);
+    assert_eq!(e(Cual::Cuenta, &con_fechas(&[1])), ["1", "DÍA"]);
+    assert_eq!(e(Cual::Cuenta, &con_fechas(&[0])), ["Hoy"]);
+    assert_eq!(e(Cual::Cuenta, &con_fechas(&[-4])), ["–"]);
+    assert_eq!(e(Cual::Clima, &datos(2, 0)), ["-12°"]);
+    assert_eq!(e(Cual::Clima, &datos(0, 0)), ["–"]);
+    // Es un cuadrado de 80; Música sigue siendo un círculo
+    let caja = |c| funda(&componer_widget(c, &ajuste(0, true), false, &datos(2, 2)).0).map(|f| (f.r.w, f.radio));
+    for c in [Cual::Calendario, Cual::Cuenta, Cual::Clima] {
+        assert_eq!(caja(c), Some((80.0, 20.0)));
+    }
+    assert_eq!(caja(Cual::Musica), Some((64.0, 32.0)));
+}
+
+#[test]
+fn calendario_pasa_de_mes() {
+    let mut d = con_fechas(&[]);
+    let t = |d: &Datos| textos(Cual::Calendario, &ajuste(0, false), false, d);
+    let v = t(&d);
+    assert_eq!((v[0].as_str(), v.last().unwrap().as_str(), v.len()), ("Diciembre de 2026", "31", 1 + 7 + 31));
+    assert_eq!(acciones(Cual::Calendario, &ajuste(0, false), false, &d), [Accion::Mes(-1), Accion::Mes(1)]);
+    // El 25 lleva su círculo; en otro mes no hay
+    let hoy = |d: &Datos| {
+        componer_widget(Cual::Calendario, &ajuste(0, false), false, d)
+            .0
+            .trazos
+            .iter()
+            .any(|t| matches!(t, Trazo::Circulo { color: Color::Detalle, .. }))
+    };
+    assert!(hoy(&d));
+    d.mes = 1;
+    assert_eq!(t(&d)[0], "Enero de 2027");
+    assert!(!hoy(&d));
+    d.mes = 0;
+    let s = textos(Cual::Calendario, &ajuste(1, false), false, &d);
+    assert_eq!(s, ["Diciembre", "L", "21", "M", "22", "X", "23", "J", "24", "V", "25", "S", "26", "D", "27"]);
+    assert_eq!(textos(Cual::Calendario, &ajuste(2, false), false, &d), ["Diciembre", "25", "Viernes"]);
+    assert_eq!(textos(Cual::Calendario, &ajuste(3, false), false, &d), ["Viernes 25"]);
+}
+
+#[test]
+fn cuenta_atras_en_cada_estilo() {
+    let c = Cual::Cuenta;
+    let d = con_fechas(&[7, 0, 40, -1]);
+    assert_eq!(textos(c, &ajuste(0, false), false, &d), ["En 0", "Hoy", "En 7", "7 días", "En 40", "40 días"]);
+    let a = [Accion::QuitarFecha(1), Accion::NuevaFecha, Accion::QuitarFecha(0), Accion::QuitarFecha(2)];
+    assert_eq!(acciones(c, &ajuste(0, false), false, &d), a);
+    let anillo = |n: i32| textos(c, &ajuste(1, false), false, &con_fechas(&[n]))[2].clone();
+    assert_eq!([0, 1, 7].map(anillo), ["es hoy", "es mañana", "faltan 7 días"]);
+    let ancho = |n: i32| funda(&componer_widget(c, &ajuste(2, false), false, &con_fechas(&[n])).0).unwrap().r.w;
+    assert_eq!([7, 99, 100].map(ancho), [204.0, 204.0, 268.0]);
+    let capsula = |d: &Datos| textos(c, &ajuste(3, false), false, d)[0].clone();
+    assert_eq!(capsula(&con_fechas(&[7])), "En 7: 7 días");
+    assert_eq!(capsula(&con_fechas(&[1])), "En 1: mañana");
+    assert_eq!(capsula(&con_fechas(&[])), "Sin fechas");
+    for e in 0..3 {
+        assert_eq!(acciones(c, &ajuste(e, false), false, &con_fechas(&[])), [Accion::NuevaFecha], "{e}");
+        assert!(textos(c, &ajuste(e, false), false, &con_fechas(&[])).contains(&"Sin fechas. Añade una con +.".into()));
+    }
+}
+
+#[test]
+fn musica_solo_tiene_botones_si_hay_algo() {
+    let a = [Accion::Musica(Orden::Anterior), Accion::Musica(Orden::Alternar), Accion::Musica(Orden::Siguiente)];
+    for (e, abierto) in [(0, false), (1, false), (2, false), (3, true)] {
+        assert_eq!(acciones(Cual::Musica, &ajuste(e, false), abierto, &datos(2, 0)), a, "{e}");
+        assert!(acciones(Cual::Musica, &ajuste(e, false), abierto, &datos(0, 0)).is_empty());
+        let t = textos(Cual::Musica, &ajuste(e, false), abierto, &datos(0, 0));
+        assert_eq!(t[0], "No suena nada", "{e}");
+    }
+    let imagen = |n| {
+        componer_widget(Cual::Musica, &ajuste(0, false), false, &datos(n, 0))
+            .0
+            .trazos
+            .iter()
+            .any(|t| matches!(t, Trazo::Imagen { .. }))
+    };
+    assert!(imagen(2) && !imagen(1));
+}
+
+#[test]
+fn clima_dice_que_le_falta() {
+    let t = |d: &Datos| textos(Cual::Clima, &ajuste(0, false), false, d);
+    let mut d = Datos::default();
+    assert_eq!(t(&d), ["Clima", "Escribe tu ciudad en el panel."]);
+    d.ciudad = "Cali".into();
+    assert_eq!(t(&d), ["Cali", "Esperando el dato…"]);
+    d.clima = Some(Clima { ciudad: "Cali".into(), desconocida: true, ..Default::default() });
+    assert_eq!(t(&d), ["Cali", "No se encuentra esa ciudad."]);
+    let d = datos(2, 0);
+    assert_eq!(textos(Cual::Clima, &ajuste(1, false), false, &d)[1..], ["-12°", "Nublado"]);
+}
+
+#[test]
+fn claves_distintas() {
+    let mut v = Cual::TODOS.map(Cual::clave).to_vec();
+    v.dedup();
+    assert_eq!(v, ["pendientes", "puertos", "equipo", "calendario", "musica", "clima", "cuenta"]);
+}
+
+#[test]
+fn circulo_de_musica() {
+    let con = |suena, caratula, titulo: &str| Datos {
+        musica: Musica { titulo: titulo.into(), suena, caratula, ..Default::default() },
+        ..Default::default()
+    };
+    let dibujo = |a: &AjusteWidget, d: &Datos| componer_widget(Cual::Musica, a, false, d).0.trazos;
+    let imagen = |t: &[Trazo]| {
+        t.iter().find_map(|t| if let Trazo::Imagen { r, .. } = t { Some((r.x, r.y, r.w, r.h)) } else { None })
+    };
+    let a = ajuste(0, true);
+    let sin = AjusteWidget { caratula: false, ..a.clone() };
+    // La carátula llena el círculo, y se puede quitar
+    assert_eq!(imagen(&dibujo(&a, &con(true, true, "x"))), Some((4.0, 12.0, 64.0, 64.0)));
+    assert_eq!(imagen(&dibujo(&sin, &con(true, true, "x"))), None);
+    assert_eq!(dibujo(&a, &con(true, false, "x")), dibujo(&sin, &con(true, true, "x")));
+    // Sonando, en pausa y nada son tres dibujos distintos, y nada no lleva aviso
+    let (suena, pausa, nada) = (
+        dibujo(&sin, &con(true, false, "x")),
+        dibujo(&sin, &con(false, false, "x")),
+        dibujo(&sin, &con(false, false, "")),
+    );
+    assert_ne!(suena, pausa);
+    assert_eq!(suena.len(), pausa.len());
+    assert_eq!(nada.len() + 2, pausa.len());
+}
+
+#[test]
+fn la_caratula_viene_encendida_y_se_recuerda() {
+    let c = carpeta("caratula");
+    assert!(Widgets::leer(&c).unwrap().0.de(Cual::Musica).caratula);
+    Widgets::cambiar(&c, |w| w.de_mut(Cual::Musica).caratula = false).unwrap();
+    let w = Widgets::leer(&c).unwrap().0;
+    assert!(!w.de(Cual::Musica).caratula && w.de(Cual::Clima).caratula);
+}
+
+#[test]
+fn pausar_desde_el_circulo() {
+    let con = |suena, titulo: &str, sobre_pausa| Datos {
+        musica: Musica { titulo: titulo.into(), suena, ..Default::default() },
+        sobre_pausa,
+        ..Default::default()
+    };
+    let a = ajuste(0, true);
+    let sin = AjusteWidget { pausa: false, ..a.clone() };
+    let (_, z) = componer_widget(Cual::Musica, &a, false, &con(true, "x", false));
+    // Solo el botón pequeño: el resto del círculo sigue desplegando
+    let [(r, Accion::Musica(Orden::Alternar))] = z[..] else { panic!("{z:?}") };
+    assert!(r.contiene(62.0, 18.0) && !r.contiene(30.0, 50.0));
+    assert!(acciones(Cual::Musica, &sin, false, &con(true, "x", false)).is_empty());
+    assert!(acciones(Cual::Musica, &a, false, &con(false, "", false)).is_empty());
+    assert!(acciones(Cual::Puertos, &a, false, &con(true, "x", false)).is_empty());
+    // Con el ratón encima cambia de dibujo, salvo que esté apagado
+    let dibujo = |a: &AjusteWidget, s, e| componer_widget(Cual::Musica, a, false, &con(s, "x", e)).0.trazos;
+    assert_ne!(dibujo(&a, true, false), dibujo(&a, true, true));
+    assert_ne!(dibujo(&a, true, true), dibujo(&a, false, true));
+    assert_eq!(dibujo(&sin, true, false), dibujo(&sin, true, true));
+}
+
+#[test]
+fn la_pausa_viene_encendida_y_se_recuerda() {
+    let c = carpeta("pausa");
+    assert!(Widgets::leer(&c).unwrap().0.de(Cual::Musica).pausa);
+    Widgets::cambiar(&c, |w| w.de_mut(Cual::Musica).pausa = false).unwrap();
+    assert!(!Widgets::leer(&c).unwrap().0.de(Cual::Musica).pausa);
 }

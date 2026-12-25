@@ -55,7 +55,9 @@ fn sin_fecha_ni_mascota() {
 /// Extremos de un trazo; el texto se estima con letra ancha.
 fn extremos(t: &Trazo) -> Vec<(f32, f32)> {
     match t {
-        Trazo::Rect { r, .. } | Trazo::Imagen { r, .. } => vec![(r.x, r.y), (r.x + r.w, r.y + r.h)],
+        Trazo::Rect { r, .. } | Trazo::Degradado { r, .. } | Trazo::Imagen { r, .. } => {
+            vec![(r.x, r.y), (r.x + r.w, r.y + r.h)]
+        }
         Trazo::Circulo { x, y, r, grosor, .. } => {
             vec![(x - r - grosor, y - r - grosor), (x + r + grosor, y + r + grosor)]
         }

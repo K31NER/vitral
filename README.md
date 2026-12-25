@@ -11,7 +11,7 @@ sobre el fondo, también con Wallpaper Engine, y las carpetas se agrupan como en
 nativo, escrito en Rust y dibujado sin navegador: solo se redibuja cuando cambia lo que enseña.
 
 <p align="center">
-  <img src="capturas/escritorio.png" width="760" alt="Reloj Píxel, un grupo de carpetas abierto y los widgets Pendientes, Equipo y Puertos">
+  <img src="capturas/escritorio.png" width="760" alt="Reloj Píxel, un grupo de carpetas abierto y los widgets Clima, Música, Pendientes, Puertos, Calendario, Cuenta atrás y Equipo">
 </p>
 
 ## Qué hace
@@ -26,6 +26,9 @@ nativo, escrito en Rust y dibujado sin navegador: solo se redibuja cuando cambia
   Todos permiten elegir color, tamaño, 12 o 24 horas, fecha y mascota.
 - **Se coloca donde quieras**: el reloj se arrastra por las zonas libres, esquiva los iconos y recuerda un sitio para
   cada fondo de Wallpaper Engine. Con la posición bloqueada, los clics lo atraviesan.
+- **Alarma, temporizador y cronómetro**: opcionales. Salen al tocar el reloj, arriba, abajo, a los lados o donde los
+  arrastres, y siguen en segundo plano. Puedes elegir un sonido de Windows o un archivo tuyo, y al sonar sale la mascota
+  con un despertador.
 - **Mascota con horario**: duerme, toma café, trabaja, come o escucha música según la hora. Puedes usar
   [la tuya](#mascotas-propias) en SVG.
 - **Grupos de carpetas**: varias carpetas del escritorio en un solo sitio. Un clic abre una ventana pequeña para elegir
@@ -34,27 +37,39 @@ nativo, escrito en Rust y dibujado sin navegador: solo se redibuja cuando cambia
   - **Repisa**: deja las carpetas a la vista, a un clic.
 
   Las carpetas **no se mueven**: su ruta sigue siendo la misma para tus programas.
-- **Pendientes**: una lista corta de tareas para marcar, añadir y quitar.
-- **Puertos**: los servidores de desarrollo que tienes abiertos, con su proyecto. Un clic los abre en el navegador y la ×
-  cierra el programa, siempre preguntando antes.
-- **Equipo**: batería, memoria y disco.
-- **Cuatro estilos por widget y modo compacto**: un círculo con su icono y un número (tareas sin hacer, servidores
-  abiertos o batería) que se despliega al tocarlo.
-- **Color a tu gusto**: uno para todo o uno por widget, con cinco listos y un selector para elegir cualquier otro.
+- **Siete widgets**, cada uno con cuatro estilos:
+  - **Pendientes**: una lista corta de tareas para marcar, añadir y quitar.
+  - **Puertos**: los servidores de desarrollo que tienes abiertos, con su proyecto. Un clic los abre en el navegador y la
+    × cierra el programa, siempre preguntando antes.
+  - **Equipo**: batería, memoria y disco.
+  - **Calendario**: el mes, la semana o el día.
+  - **Música**: lo que suena en Windows, con su carátula y los botones para pausar y cambiar de canción.
+  - **Clima**: ahora, las próximas horas y los próximos días en [tu ciudad](#clima-y-conexión).
+  - **Cuenta atrás**: los días que faltan para tus fechas.
+- **Modo compacto**: cada widget se queda en un círculo o una etiqueta con lo esencial y se despliega al tocarlo. El de
+  Música puede enseñar la carátula y pausar sin abrirse.
+- **Animaciones**: los grupos y los widgets se abren y se cierran con **Rebote**, **Suave** o **Fundido**. Se pueden
+  quitar.
+- **Color a tu gusto**: uno para todo o uno por widget, con cinco listos y un selector para elegir cualquier otro. También
+  puede seguir el color de énfasis de Windows.
 - **Panel flotante**: una ventana pequeña para configurarlo todo, con vista previa. Es un programa aparte que solo ocupa
   memoria mientras está abierto.
-- **Ligero**: unos 8 MB de memoria con el reloj y los tres widgets, y unos 4 MB más con un grupo de carpetas. Con el
-  reloj y los widgets, usa menos de 0,1 segundos de procesador por minuto.
+- **Ligero**: unos 13 MB de memoria y menos de 0,1 segundos de procesador por minuto con el reloj, un grupo, Puertos,
+  Música sonando, una alarma, un temporizador y el cronómetro. Instalado ocupa 26 MB.
 
 ![Los relojes Paseo, Órbita, Cornisa y Ventana](capturas/relojes.png)
+
+![Alarma, temporizador, cronómetro y el aviso al sonar](capturas/funciones.png)
 
 ![Los cuatro estilos de grupo](capturas/grupos.png)
 
 ![Los estilos de Pendientes, Puertos y Equipo](capturas/widgets.png)
 
+![Los estilos de Calendario, Música, Clima y Cuenta atrás](capturas/widgets-dia.png)
+
 | Panel | Ajustes del reloj |
 |---|---|
-| ![Inicio del panel](capturas/panel-inicio.png) | ![Ajustes del reloj](capturas/panel-reloj.png) |
+| ![Inicio del panel](capturas/panel-inicio.png) | ![Ajustes del reloj](capturas/panel-funciones.png) |
 | **Ajustes de un widget** | **Selector de color** |
 | ![Ajustes de Pendientes](capturas/panel-widget.png) | ![Selector de color](capturas/panel-color.png) |
 
@@ -64,16 +79,18 @@ nativo, escrito en Rust y dibujado sin navegador: solo se redibuja cuando cambia
 |---|---|
 | **Reloj** | |
 | Arrastrar | Moverlo por las zonas libres |
+| Clic | Sacar o recoger la alarma, el temporizador y el cronómetro, si están activados |
+| Arrastrar esos iconos | Dejarlos donde quieras; van con el reloj |
 | Clic derecho | Siguiente estilo, configurar, bloquear u ocultar |
 | **Grupos** | |
 | Clic | Abrir el grupo (en Repisa, la carpeta) |
 | Flechas o Tab, Intro | Elegir y abrir una carpeta |
 | Esc | Cerrar el grupo |
 | Clic derecho | Siguiente estilo, configurar, bloquear o deshacer el grupo |
-| **Pendientes, Puertos y Equipo** | |
+| **Widgets** | |
 | Activarlos | En el panel, con el interruptor de su tarjeta |
-| Clic | Marcar una tarea, abrir un servidor o desplegar la cápsula o el círculo |
-| Clic fuera | Recoger el círculo |
+| Clic | Usar sus botones o desplegar la cápsula o el modo compacto |
+| Clic fuera | Recoger el modo compacto |
 | Arrastrar | Moverlos |
 | Clic derecho | Siguiente estilo, modo compacto, configurar u ocultar |
 | **Icono junto a la hora** | |
@@ -119,6 +136,17 @@ Los servidores de desarrollo (Node, Python, bases de datos, Docker…) y los pro
 Deja fuera los servicios de Windows y los puertos que el sistema reparte al azar, del 49152 en adelante. Los de Docker se
 ven, pero se cierran desde Docker. La lista se revisa cada 10 segundos y solo mientras el widget está visible.
 
+## Clima y conexión
+
+Clima es lo único que usa Internet. Escribe tu ciudad en su página del panel y Vitral pregunta a
+[Open-Meteo](https://open-meteo.com) cada media hora, solo mientras el widget está visible. Envía el nombre de la ciudad y
+sus coordenadas, nada más.
+
+## Alarmas
+
+Suenan con el PC encendido y Vitral abierto. Con la posición del reloj bloqueada, los clics lo atraviesan y los iconos no
+salen al tocarlo.
+
 ## Instalación
 
 Necesitas Rust, Python e [Inno Setup 7](https://jrsoftware.org/isinfo.php) (`ISCC.exe` en el `PATH`):
@@ -127,7 +155,7 @@ Necesitas Rust, Python e [Inno Setup 7](https://jrsoftware.org/isinfo.php) (`ISC
 cargo build --release --workspace
 python instalador\licencias.py target\LICENCIAS-DE-TERCEROS.txt
 ISCC.exe instalador\vitral.iss
-.\target\Vitral-0.1.0-instalador.exe
+.\target\Vitral-0.2.0-instalador.exe
 ```
 
 El instalador hace esto:
@@ -145,8 +173,8 @@ Los ajustes se guardan en `%APPDATA%\Vitral` y se conservan al desinstalar.
 
 | Carpeta | Contenido |
 |---|---|
-| `crates/nucleo` | Estilos, zonas libres, tareas y ajustes, sin nada de Windows |
-| `crates/reloj` | `vitral.exe`: escritorio, carpetas ocultas, puertos e icono junto a la hora |
+| `crates/nucleo` | Estilos, animaciones, fechas, alarmas y ajustes, sin nada de Windows |
+| `crates/reloj` | `vitral.exe`: escritorio, carpetas ocultas, puertos, música, clima, sonidos e icono junto a la hora |
 | `crates/panel` | `vitral-panel.exe`: configuración, hecha con [Slint](https://slint.dev) |
 | `instalador` | Guion de Inno Setup y licencias de las bibliotecas |
 

@@ -2,17 +2,26 @@
 //!
 //! Regla de este archivo: nunca se llama al Explorador (COM) ni a un menú con `APP` prestada, porque
 //! mientras esperan pueden entrar mensajes que también la necesitan.
+mod avisos;
+mod funciones;
+mod menu;
+
 use crate::{
-    iconos, ocultar,
-    pintor::{CAJA_MASCOTA, Lienzo, Mascota, Pintor},
+    clima::segundos,
+    iconos,
+    musica::Escucha,
+    ocultar,
+    pintor::{CAJA_MASCOTA, Foto, Lienzo, Mascota, Pintor},
     sistema,
     tiempo::ms_hasta_minuto,
 };
+use avisos::aviso;
 use std::{
     cell::{Cell, RefCell},
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
+    sync::Arc,
     time::{Instant, SystemTime},
 };
 use vitral_nucleo::*;
@@ -23,7 +32,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::System::Threading::PROCESS_TERMINATE;
-use windows::Win32::UI::Controls::{EM_SETCUEBANNER, EM_SETLIMITTEXT};
+use windows::Win32::UI::Controls::{DRAWITEMSTRUCT, EM_SETCUEBANNER, EM_SETLIMITTEXT, EM_SETSEL, WM_MOUSELEAVE};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, GetDpiForWindow};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::*;
@@ -40,13 +49,20 @@ pub const MSJ_RELEER: u32 = WM_APP + 1;
 pub const MSJ_PANEL: u32 = WM_APP + 2;
 pub const MSJ_SALIR: u32 = WM_APP + 3;
 const MSJ_CERRAR_ABIERTO: u32 = WM_APP + 4;
-/// Vuelve a su sitio inicial el reloj (0) o un widget (1 a 3).
+/// Vuelve a su sitio inicial el reloj (0) o un widget (desde 1, en el orden de `Cual`).
 const MSJ_SITIO: u32 = WM_APP + 7;
 const MSJ_BANDEJA: u32 = WM_APP + 5;
 /// Responde cuántas veces se ha dibujado; lo usan las pruebas.
 const MSJ_DIBUJOS: u32 = WM_APP + 6;
 
 const MSJ_CERRAR_NUEVA: u32 = WM_APP + 8;
+/// Hay un `clima.toml` nuevo.
+pub const MSJ_CLIMA: u32 = WM_APP + 9;
+const MSJ_MUSICA: u32 = WM_APP + 10;
+/// Se pulsó «Añadir» en la ventana de una fecha.
+const MSJ_ACEPTAR_NUEVA: u32 = WM_APP + 11;
+/// El panel pide probar la alarma.
+const MSJ_PROBAR: u32 = WM_APP + 12;
 
 const T_MINUTO: usize = 1;
 const T_PASEO: usize = 2;
@@ -55,6 +71,13 @@ const T_PANTALLA: usize = 4;
 
 const T_PUERTOS: usize = 5;
 const T_FUERA: usize = 6;
+const T_VUELO: usize = 7;
+/// Cambia lo que dice la cápsula del reloj.
+const T_CAPSULA: usize = 8;
+/// Acaba el temporizador o una alarma pospuesta.
+const T_SUENA: usize = 9;
+const T_MECE: usize = 10;
+const T_COLOR: usize = 11;
 
 const PASEO_MS: f32 = 900.0;
 const PUERTOS_MS: u32 = 10_000;
@@ -64,6 +87,8 @@ enum Que {
     Reloj,
     Grupo(u32),
     Otro(Cual),
+    /// Alarma, temporizador y cronómetro, junto al reloj.
+    Capsula,
 }
 
 struct Widget {
@@ -106,6 +131,34 @@ struct Abierto {
 struct Paseo {
     desde: SitioMascota,
     inicio: Instant,
+    /// El reloj ya dibujado sin la mascota, para mover solo a ella.
+    fondo: Option<(Escena, Vec<u8>)>,
+}
+
+/// Algo que se está abriendo o cerrando.
+struct EnVuelo {
+    v: HWND,
+    vuelo: Vuelo,
+    inicio: Instant,
+    lienzo: Lienzo,
+    /// Esquina del lienzo en la pantalla.
+    x: f32,
+    y: f32,
+    /// De donde salen los colores de la funda; nada si va dentro de las fotos.
+    fondo: Option<Escena>,
+    escala: f32,
+    detalle: u32,
+    grande: Foto,
+    chica: Option<(Foto, Rect)>,
+    /// Lo último pintado.
+    puesto: Option<Cuadro>,
+}
+
+/// Cómo se ve un widget antes de cambiar de tamaño.
+struct Retrato {
+    forma: Forma,
+    foto: Foto,
+    escena: Escena,
 }
 
 struct App {
@@ -119,9 +172,21 @@ struct App {
     info: Datos,
     escuchas: Vec<(u16, u32)>,
     /// Desplegados, en el orden de `Cual`.
-    desplegado: [bool; 3],
+    desplegado: [bool; Cual::TODOS.len()],
     widgets: Vec<Widget>,
     abierto: Option<Abierto>,
+    /// La ventana de un grupo mientras se va.
+    cerrando: Option<HWND>,
+    vuelos: Vec<EnVuelo>,
+    /// Pinta sin enseñarlo: lo hará la animación.
+    callado: bool,
+    escucha: Option<Escucha>,
+    caratula: Option<Arc<Vec<u8>>>,
+    /// Cambia con cada carátula.
+    version: u32,
+    clima: Option<Clima>,
+    /// Último intento de saber el tiempo, en segundos desde 1970.
+    clima_pedido: Option<u64>,
     ultimo_cierre: Option<(u32, Instant)>,
     paseo: Option<Paseo>,
     sitio_mascota: Option<SitioMascota>,
@@ -131,6 +196,14 @@ struct App {
     dibujos: isize,
     /// Carpetas agrupadas que no están en el escritorio.
     faltan: usize,
+    funciones: Funciones,
+    /// Se ha tocado el reloj y se ven las tres funciones.
+    capsula: bool,
+    /// Lo dibujado del reloj, dentro de su ventana.
+    cuerpo: Option<Rect>,
+    /// Último minuto en el que se miraron las alarmas.
+    visto: i64,
+    sonando: Option<funciones::Sonando>,
     /// Archivo dañado del que falta avisar.
     roto: Option<PathBuf>,
 }
@@ -149,9 +222,9 @@ thread_local! {
     /// Desde que empieza a cerrarse, nada puede volver a ocultar carpetas.
     static SALIENDO: Cell<bool> = const { Cell::new(false) };
     static ARRASTRE: Cell<Option<Arrastre>> = const { Cell::new(None) };
-    /// Ventana para escribir un pendiente.
+    /// Ventana para escribir un pendiente o una fecha.
     static NUEVA: Cell<Option<HWND>> = const { Cell::new(None) };
-    static PREGUNTANDO: Cell<bool> = const { Cell::new(false) };
+    static ES_FECHA: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Usa la aplicación; si ya está en uso (un mensaje que entra a mitad de otro) devuelve `None`.
@@ -202,6 +275,11 @@ fn ahora() -> Momento {
     }
 }
 
+fn hoy() -> Fecha {
+    let h = unsafe { GetLocalTime() };
+    Fecha::new(h.wYear as i32, h.wMonth as u8, h.wDay as u8)
+}
+
 fn cursor() -> POINT {
     let mut p = POINT::default();
     let _ = unsafe { GetCursorPos(&mut p) };
@@ -217,6 +295,18 @@ fn en_madre(v: HWND, x: i32, y: i32) -> (i32, i32) {
         }
     }
     (p.x, p.y)
+}
+
+/// El color de énfasis elegido en Windows.
+fn color_de_windows() -> Option<u32> {
+    use windows::Win32::System::Registry::*;
+    let (mut c, mut n) = (0u32, 4u32);
+    let clave = w!(r"Software\Microsoft\Windows\DWM");
+    let destino = Some((&raw mut c).cast());
+    let r = unsafe {
+        RegGetValueW(HKEY_CURRENT_USER, clave, w!("AccentColor"), RRF_RT_REG_DWORD, None, destino, Some(&mut n))
+    };
+    r.is_ok().then(|| acento(c))
 }
 
 fn carpeta_config_we() -> Option<PathBuf> {
@@ -268,6 +358,10 @@ impl App {
                 let (e, z) = componer_grupo(g.estilo, &g.nombre, &self.existentes(&g));
                 (e, z, vec![])
             }
+            Que::Capsula => {
+                let (e, z) = componer_capsula(&self.partes(), self.ajustes.en_pila());
+                (e, z.into_iter().map(|z| z.0).collect(), vec![])
+            }
             Que::Otro(c) => {
                 let (e, z) = componer_widget(c, self.otros.de(c), self.abierto(c), &self.info);
                 let (zonas, acciones) = z.into_iter().unzip();
@@ -289,8 +383,7 @@ impl App {
         self.widgets.iter_mut().find(|w| w.v == v)
     }
 
-    fn preparar_mascota(&mut self, escala: f32, andando: bool) {
-        let pose = if andando { Pose::Camina } else { ahora().actividad().into() };
+    fn preparar_mascota(&mut self, escala: f32, pose: Pose) {
         let ruta = imagen_mascota(&self.ajustes.mascota, pose, &self.datos);
         let ancho = (CAJA_MASCOTA.w * escala).round().max(1.0) as u32;
         match (&self.mascota, ruta) {
@@ -308,18 +401,32 @@ impl App {
         let Some(i) = self.widgets.iter().position(|w| w.v == v) else { return Ok(()) };
         let (que, escala) = (self.widgets[i].que, self.widgets[i].escala);
         let (mut e, zonas, acciones) = self.escena(que);
-        let mut patas = false;
+        let alarma = self.giro_alarma().filter(|_| que == Que::Reloj);
         if que == Que::Reloj {
-            if let (Some(p), Some(fin)) = (&self.paseo, e.mascota) {
-                let ms = p.inicio.elapsed().as_millis() as f32;
-                e.mascota = Some(SitioMascota::entre(p.desde, fin, ms / PASEO_MS));
-                patas = ms < PASEO_MS && ((ms / 120.0) as u32).is_multiple_of(2);
-            } else {
-                self.sitio_mascota = e.mascota;
+            if self.paseo.is_some() && e.mascota.is_some() {
+                let sola = Escena { mascota: None, ..e.clone() };
+                let w = &mut self.widgets[i];
+                let nadie = Mascota::Trazos(&[]);
+                self.pintor.pintar(&w.lienzo, &sola, escala, self.ajustes.detalle, nadie, &[])?;
+                let copia = w.lienzo.copia();
+                if let Some(p) = &mut self.paseo {
+                    p.fondo = Some((e, copia));
+                }
+                return self.pintar_paseo(v);
             }
-            if let Some(m) = e.mascota {
-                self.preparar_mascota(escala * m.escala, self.paseo.is_some());
+            self.sitio_mascota = e.mascota;
+            if let Some(m) = &mut e.mascota {
+                let pose = if alarma.is_some() { Pose::Alarma } else { ahora().actividad().into() };
+                self.preparar_mascota(escala * m.escala, pose);
+                if let Some(giro) = alarma {
+                    m.giro += giro;
+                    // Con el despertador en alto, Claude es más grande
+                    m.escala *= if self.mascota.is_none() { 0.7 } else { 1.0 };
+                }
             }
+        }
+        if que == Que::Otro(Cual::Musica) {
+            self.cargar_caratula(i, &e, escala);
         }
         if let Que::Grupo(id) = que {
             let g = self.grupos.de(id).cloned().unwrap_or_default();
@@ -328,22 +435,193 @@ impl App {
             self.widgets[i].imagenes.cargar(pintor, escritorio, carpetas, &e, escala);
         }
         (self.widgets[i].zonas, self.widgets[i].acciones) = (zonas, acciones);
-        let detalle = if let Que::Otro(c) = que { self.otros.de(c).detalle } else { self.ajustes.detalle };
-        let trazos = claude(ahora().actividad(), patas);
+        let detalle = self.detalle(que);
+        let trazos = if alarma.is_some() { claude_alarma() } else { claude(ahora().actividad(), false) };
         let mascota = match &self.mascota {
             Some((_, _, i)) => Mascota::Imagen(i),
             None => Mascota::Trazos(&trazos),
         };
         let w = &self.widgets[i];
         self.pintor.pintar(&w.lienzo, &e, escala, detalle, mascota, &w.imagenes.lista)?;
+        self.dibujos += 1;
+        if que == Que::Reloj && alarma.is_none() {
+            self.medir_cuerpo(i);
+        }
+        let w = &self.widgets[i];
+        // Mientras se abre o se cierra manda la animación
+        if self.callado || self.volando(v) {
+            return Ok(());
+        }
+        let (x, y) = en_madre(v, w.x, w.y);
+        w.lienzo.mostrar(v, x, y)
+    }
+
+    /// Un paso del paseo del minuto: solo se repinta la mascota.
+    fn pintar_paseo(&mut self, v: HWND) -> Result<()> {
+        let Some(i) = self.widgets.iter().position(|w| w.v == v) else { return Ok(()) };
+        let Some(p) = &self.paseo else { return Ok(()) };
+        let (Some((e, _)), ms) = (&p.fondo, p.inicio.elapsed().as_millis() as f32) else { return Ok(()) };
+        let Some(fin) = e.mascota else { return Ok(()) };
+        let m = SitioMascota::entre(p.desde, fin, ms / PASEO_MS);
+        let patas = ms < PASEO_MS && ((ms / 120.0) as u32).is_multiple_of(2);
+        let (caja, escala) = (e.caja, self.widgets[i].escala);
+        self.preparar_mascota(escala * m.escala, Pose::Camina);
+        let trazos = claude(ahora().actividad(), patas);
+        let mascota = match &self.mascota {
+            Some((_, _, i)) => Mascota::Imagen(i),
+            None => Mascota::Trazos(&trazos),
+        };
+        let Some((_, fondo)) = self.paseo.as_ref().and_then(|p| p.fondo.as_ref()) else { return Ok(()) };
+        let e = Escena { trazos: vec![], mascota: Some(m), caja };
+        let w = &mut self.widgets[i];
+        self.pintor.pintar_mascota(&mut w.lienzo, fondo, &e, escala, self.ajustes.detalle, mascota)?;
         let (x, y) = en_madre(v, w.x, w.y);
         w.lienzo.mostrar(v, x, y)?;
         self.dibujos += 1;
         Ok(())
     }
 
+    fn detalle(&self, que: Que) -> u32 {
+        if let Que::Otro(c) = que { self.otros.de(c).detalle } else { self.ajustes.detalle }
+    }
+
+    /// Deja la carátula al tamaño exacto con el que se va a enseñar.
+    fn cargar_caratula(&mut self, i: usize, e: &Escena, escala: f32) {
+        let r = e.trazos.iter().find_map(|t| if let Trazo::Imagen { r, .. } = t { Some(*r) } else { None });
+        let (Some(r), Some(bytes)) = (r, &self.caratula) else { return };
+        let lado = (r.w * escala).round().max(1.0);
+        let musica = self.otros.de(Cual::Musica);
+        let circulo = musica.estilo == 2 || (musica.compacto && !self.abierto(Cual::Musica));
+        let radio = if circulo { lado / 2.0 } else { 14.0 * escala };
+        let clave = (vec![self.version.to_string(), radio.to_string()], lado as i32);
+        if self.widgets[i].imagenes.clave != clave {
+            let imagen = self.pintor.leer_cuadrada(bytes, lado as u32, radio).ok();
+            self.widgets[i].imagenes = Imagenes { clave, lista: vec![imagen] };
+        }
+    }
+
+    // ---------- Animaciones ----------
+
+    fn volando(&self, v: HWND) -> bool {
+        self.vuelos.iter().any(|x| x.v == v)
+    }
+    fn anima(&self) -> bool {
+        self.ajustes.animaciones && !SALIENDO.get() && con_animaciones()
+    }
+
+    fn retrato(&self, v: HWND) -> Option<Retrato> {
+        let w = self.widgets.iter().find(|w| w.v == v)?;
+        let escena = self.escena(w.que).0;
+        let k = w.escala;
+        let f = funda(&escena)?;
+        let r = Rect::new(
+            w.x as f32 + (f.r.x - escena.caja.x) * k,
+            w.y as f32 + (f.r.y - escena.caja.y) * k,
+            f.r.w * k,
+            f.r.h * k,
+        );
+        let con_fondo = self.ajustes.movimiento == Movimiento::Fundido;
+        let foto = self.pintor.foto(&escena, k, self.detalle(w.que), &w.imagenes.lista, con_fondo).ok()?;
+        Some(Retrato { forma: (r, f.radio * k), foto, escena })
+    }
+
+    /// Pone a volar `v`. Si ya volaba, sale de donde estuviera.
+    fn despegar(&mut self, v: HWND, abre: bool, grande: Retrato, chica: (Forma, Option<Foto>), k: f32, detalle: u32) {
+        let antes = self.vuelos.iter().position(|x| x.v == v).map(|i| self.vuelos.swap_remove(i));
+        let como = self.ajustes.movimiento;
+        let vuelo = match &antes {
+            Some(x) => x.vuelo.vuelta(x.inicio.elapsed().as_secs_f32() * 1000.0, chica.0, grande.forma, abre),
+            None => Vuelo::nuevo(chica.0, grande.forma, abre, como),
+        };
+        let mut c = vuelo.caja();
+        if como == Movimiento::Fundido {
+            // Las fotos llevan también el aire de alrededor
+            let aire = 8.0 * k;
+            c = Rect::new(c.x - aire, c.y - aire, c.w + 2.0 * aire, c.h + 2.0 * aire);
+        }
+        let (x, y) = (c.x.floor(), c.y.floor());
+        let Ok(lienzo) = Lienzo::nuevo(c.w.ceil() as i32 + 1, c.h.ceil() as i32 + 1) else { return };
+        self.vuelos.push(EnVuelo {
+            v,
+            vuelo,
+            inicio: Instant::now(),
+            lienzo,
+            x,
+            y,
+            fondo: (como != Movimiento::Fundido).then_some(grande.escena),
+            escala: k,
+            detalle,
+            grande: grande.foto,
+            chica: chica.1.map(|f| (f, chica.0.0)),
+            puesto: None,
+        });
+        let _ = self.pintar_vuelo(self.vuelos.len() - 1);
+        unsafe { SetTimer(Some(self.vigia), T_VUELO, USER_TIMER_MINIMUM, None) };
+    }
+
+    fn pintar_vuelo(&mut self, i: usize) -> Result<()> {
+        let x = &mut self.vuelos[i];
+        let q = x.vuelo.cuadro(x.inicio.elapsed().as_secs_f32() * 1000.0);
+        // Al final apenas se mueve: lo que no se notaría no se pinta
+        let igual = |p: &Cuadro| {
+            let cerca = |a: f32, b: f32| (a - b).abs() < 0.3;
+            (p.grande, p.chico) == (q.grande, q.chico)
+                && cerca(p.r.x, q.r.x)
+                && cerca(p.r.y, q.r.y)
+                && cerca(p.r.w, q.r.w)
+                && cerca(p.r.h, q.r.h)
+        };
+        if x.puesto.as_ref().is_some_and(igual) {
+            return Ok(());
+        }
+        x.puesto = Some(q);
+        let fondo = x.fondo.as_ref().map(|e| vestir(e, q.r, q.radio, x.escala)).unwrap_or_default();
+        let chica = x.chica.as_ref().map(|(f, r)| (f, *r));
+        self.pintor.volar(&x.lienzo, (x.x, x.y), &q, &fondo, x.detalle, &x.grande, chica)?;
+        let (px, py) = en_madre(x.v, x.x as i32, x.y as i32);
+        x.lienzo.mostrar(x.v, px, py)
+    }
+
+    /// Avanza todo lo que se mueve. Devuelve lo que ha llegado y hay que quitar.
+    fn paso_de_vuelo(&mut self) -> Vec<HWND> {
+        let llega = |x: &EnVuelo| x.inicio.elapsed().as_secs_f32() * 1000.0 >= x.vuelo.dura();
+        let (fin, siguen): (Vec<_>, Vec<_>) = std::mem::take(&mut self.vuelos).into_iter().partition(llega);
+        self.vuelos = siguen;
+        for i in 0..self.vuelos.len() {
+            let _ = self.pintar_vuelo(i);
+        }
+        let mut quitar = vec![];
+        for x in fin {
+            if self.cerrando == Some(x.v) {
+                quitar.extend(self.cerrando.take());
+            } else if self.widgets.iter().any(|w| w.v == x.v && w.que == Que::Capsula) && !self.hay_capsula() {
+                self.widgets.retain(|w| w.v != x.v);
+                quitar.push(x.v);
+            } else if self.abierto.as_ref().is_some_and(|a| a.v == x.v) {
+                let _ = self.pintar_abierto();
+            } else {
+                let _ = self.pintar(x.v);
+            }
+        }
+        if self.vuelos.is_empty() {
+            let _ = unsafe { KillTimer(Some(self.vigia), T_VUELO) };
+        }
+        quitar
+    }
+
+    /// Lo deja ya en su sitio final.
+    fn aterrizar(&mut self, v: HWND) {
+        if self.volando(v) {
+            self.vuelos.retain(|x| x.v != v);
+            let _ = self.pintar(v);
+        }
+    }
+
     fn pintar_abierto(&mut self) -> Result<()> {
         let Some(a) = &self.abierto else { return Ok(()) };
+        if self.volando(a.v) {
+            return Ok(());
+        }
         let mut e = a.escena.clone();
         if let Some(z) = a.sobre.and_then(|i| a.zonas.get(i)) {
             let r = Rect::new(z.x + 2.0, z.y, z.w - 4.0, z.h - 4.0);
@@ -380,6 +658,64 @@ impl App {
         }
     }
 
+    fn guardar_fechas(&mut self, cambio: impl FnOnce(&mut Fechas)) {
+        if let Ok((f, roto)) = Fechas::cambiar(&self.datos, hoy(), cambio) {
+            self.info.fechas = f;
+            self.roto = roto.or(self.roto.take());
+        }
+    }
+
+    /// Devuelve si ha empezado otro día.
+    fn revisar_dia(&mut self) -> bool {
+        let h = hoy();
+        let otro = std::mem::replace(&mut self.info.hoy, h) != h;
+        if otro {
+            self.info.mes = 0;
+        }
+        otro
+    }
+
+    /// Escucha la música solo mientras se enseña.
+    fn revisar_musica(&mut self) {
+        let quiere = self.otros.de(Cual::Musica).visible;
+        if quiere && self.escucha.is_none() {
+            self.escucha = Some(Escucha::nueva(self.vigia, MSJ_MUSICA));
+        } else if !quiere {
+            self.escucha = None;
+            self.caratula = None;
+            self.info.musica = Musica::default();
+        }
+    }
+    fn oir(&mut self) {
+        let Some(e) = &self.escucha else { return };
+        let (m, c) = e.ultimo();
+        if c != self.caratula {
+            self.version += 1;
+            self.caratula = c;
+        }
+        self.info.musica = m;
+    }
+
+    /// Prepara lo que enseña Clima y, si toca, lo pregunta en otro proceso.
+    fn revisar_clima(&mut self) -> bool {
+        /// Pasado este tiempo sin conexión, el dato ya no dice nada.
+        const CADUCA: u64 = 6 * 3600;
+        let ciudad = self.ajustes.ciudad.trim().to_string();
+        let t = segundos();
+        if ciudad != self.info.ciudad {
+            self.info.ciudad = ciudad.clone();
+            self.clima_pedido = None;
+        }
+        let dato = self.clima.clone().filter(|c| c.ciudad == ciudad && !ciudad.is_empty());
+        let cuando = dato.as_ref().map(|c| c.cuando);
+        if self.otros.de(Cual::Clima).visible && !ciudad.is_empty() && toca_clima(t, cuando, self.clima_pedido) {
+            self.clima_pedido = Some(t);
+            let _ = std::env::current_exe().and_then(|yo| Command::new(yo).arg("--clima").spawn());
+        }
+        let dato = dato.filter(|c| t.saturating_sub(c.cuando) < CADUCA);
+        std::mem::replace(&mut self.info.clima, dato.clone()) != dato
+    }
+
     /// Mira los puertos si se enseñan. Devuelve si han cambiado.
     fn revisar_puertos(&mut self) -> bool {
         if !self.otros.de(Cual::Puertos).visible {
@@ -405,6 +741,7 @@ impl App {
             Que::Reloj => self.ajustes.posicion(self.fondo.as_deref()),
             Que::Grupo(id) => self.grupos.de(id)?.posicion,
             Que::Otro(c) => self.otros.de(c).posicion,
+            Que::Capsula => None,
         }
     }
 
@@ -418,6 +755,7 @@ impl App {
                 }
             }),
             Que::Otro(c) => self.guardar_otros(|w| w.de_mut(c).posicion = Some(p)),
+            Que::Capsula => {}
         }
     }
 
@@ -482,7 +820,10 @@ fn colocar_en(v: HWND, deseado: (f32, f32), guardar: bool) {
         let (que, tam) = (w.que, (w.lienzo.ancho as f32, w.lienzo.alto as f32));
         let mut ocupados: Vec<Rect> = iconos.iter().map(|i| i.zona).collect();
         // Los desplegados están encima de lo demás solo un rato
-        let fijo = |o: &&Widget| !matches!(o.que, Que::Otro(c) if a.abierto(c));
+        let fijo = |o: &&Widget| match o.que {
+            Que::Otro(c) => !a.abierto(c),
+            q => q != Que::Capsula,
+        };
         for o in a.widgets.iter().filter(|o| o.v != v).filter(fijo) {
             ocupados.push(Rect::new(o.x as f32, o.y as f32, o.lienzo.ancho as f32, o.lienzo.alto as f32));
         }
@@ -496,6 +837,34 @@ fn colocar_en(v: HWND, deseado: (f32, f32), guardar: bool) {
         }
         let _ = a.pintar(v);
     });
+    if con(|a| a.widget(v).is_some_and(|w| w.que == Que::Reloj)) == Some(true) {
+        funciones::poner_capsula();
+    }
+}
+
+fn crear_widget(que: Que) -> Option<HWND> {
+    let v = crear_ventana(CLASE_WIDGET, Some(vista_iconos().ok()?)).ok()?;
+    let lienzo = Lienzo::nuevo(1, 1).ok()?;
+    let w = Widget {
+        v,
+        que,
+        x: 0,
+        y: 0,
+        lienzo,
+        escala: 0.0,
+        zonas: vec![],
+        acciones: vec![],
+        imagenes: Imagenes::default(),
+        casa: (0, 0),
+    };
+    con(|a| {
+        // Una ventana nueva aún no tiene sitio desde el que desplegarse
+        if let Que::Otro(c) = que {
+            a.desplegado[c as usize] = false;
+        }
+        a.widgets.push(w)
+    });
+    Some(v)
 }
 
 /// Pone las ventanas de acuerdo con los ajustes y los grupos: crea, quita, redimensiona y repinta.
@@ -503,7 +872,9 @@ fn refrescar(recolocar: bool) {
     if SALIENDO.get() {
         return;
     }
-    let Ok(madre) = vista_iconos() else { return };
+    if vista_iconos().is_err() {
+        return;
+    }
     let Some((sobran, faltan)) = con(|a| {
         let mut quiero = Vec::new();
         if a.ajustes.visible {
@@ -512,8 +883,15 @@ fn refrescar(recolocar: bool) {
         quiero.extend(Cual::TODOS.into_iter().filter(|c| a.otros.de(*c).visible).map(Que::Otro));
         a.revisar_puertos();
         a.revisar_equipo();
+        a.revisar_dia();
+        a.revisar_musica();
+        a.revisar_clima();
         quiero.extend(a.grupos.grupos.iter().filter(|g| !g.carpetas.is_empty()).map(|g| Que::Grupo(g.id)));
-        let vale = |w: &Widget| unsafe { IsWindow(Some(w.v)).as_bool() } && quiero.contains(&w.que);
+        // De la cápsula se ocupa `funciones`
+        let vale = |w: &Widget| {
+            let vive = unsafe { IsWindow(Some(w.v)).as_bool() };
+            vive && (w.que == Que::Capsula || quiero.contains(&w.que))
+        };
         let (quedan, sobran): (Vec<_>, Vec<_>) = std::mem::take(&mut a.widgets).into_iter().partition(vale);
         a.widgets = quedan;
         let faltan: Vec<Que> = quiero.into_iter().filter(|q| !a.widgets.iter().any(|w| w.que == *q)).collect();
@@ -525,32 +903,16 @@ fn refrescar(recolocar: bool) {
         let _ = unsafe { DestroyWindow(w.v) };
     }
     for que in faltan {
-        let Ok(v) = crear_ventana(CLASE_WIDGET, Some(madre)) else { continue };
-        let Ok(lienzo) = Lienzo::nuevo(1, 1) else { continue };
-        let w = Widget {
-            v,
-            que,
-            x: 0,
-            y: 0,
-            lienzo,
-            escala: 0.0,
-            zonas: vec![],
-            acciones: vec![],
-            imagenes: Imagenes::default(),
-            casa: (0, 0),
-        };
-        con(|a| {
-            // Una ventana nueva aún no tiene sitio desde el que desplegarse
-            if let Que::Otro(c) = que {
-                a.desplegado[c as usize] = false;
-            }
-            a.widgets.push(w)
-        });
+        crear_widget(que);
     }
-    let todos = con(|a| a.widgets.iter().map(|w| w.v).collect::<Vec<_>>()).unwrap_or_default();
-    for v in todos {
+    let todos = con(|a| a.widgets.iter().filter(|w| w.que != Que::Capsula).map(|w| w.v).collect::<Vec<_>>());
+    for v in todos.unwrap_or_default() {
         ajustar(v, recolocar);
     }
+    if con(|a| a.capsula && !(a.ajustes.funciones && a.ajustes.visible)) == Some(true) {
+        funciones::ver(false);
+    }
+    funciones::poner_capsula();
     con(|a| unsafe {
         if a.otros.de(Cual::Puertos).visible {
             SetTimer(Some(a.vigia), T_PUERTOS, PUERTOS_MS, None);
@@ -599,11 +961,15 @@ fn ajustar(v: HWND, recolocar: bool) {
             return Some((guardada.unwrap_or_default(), false));
         }
         let inicial = match que {
-            Que::Reloj => (g.x + g.w - ancho as f32 - 130.0, g.y + 48.0),
+            Que::Reloj | Que::Capsula => (g.x + g.w - ancho as f32 - 130.0, g.y + 48.0),
             Que::Grupo(_) => (g.x + g.w - ancho as f32 - 130.0, g.y + 320.0),
             Que::Otro(Cual::Pendientes) => (g.x + 420.0 * k, g.y + 60.0 * k),
             Que::Otro(Cual::Puertos) => (g.x + 420.0 * k, g.y + 370.0 * k),
             Que::Otro(Cual::Equipo) => (g.x + 800.0 * k, g.y + 60.0 * k),
+            Que::Otro(Cual::Calendario) => (g.x + 420.0 * k, g.y + 570.0 * k),
+            Que::Otro(Cual::Musica) => (g.x + 770.0 * k, g.y + 780.0 * k),
+            Que::Otro(Cual::Clima) => (g.x + 1100.0 * k, g.y + 570.0 * k),
+            Que::Otro(Cual::Cuenta) => (g.x + 770.0 * k, g.y + 570.0 * k),
         };
         if nueva || recolocar || matches!(que, Que::Otro(_)) {
             Some((guardada.unwrap_or(inicial), false))
@@ -726,6 +1092,15 @@ fn releer() {
             a.info.tareas = p.tareas;
             a.roto = roto.or(a.roto.take());
         }
+        if let Ok((f, roto)) = Fechas::leer(&a.datos, hoy()) {
+            a.info.fechas = f;
+            a.roto = roto.or(a.roto.take());
+        }
+        if let Ok((f, roto)) = Funciones::leer(&a.datos) {
+            a.funciones = f;
+            a.roto = roto.or(a.roto.take());
+        }
+        a.cuerpo = None;
         // Puede haber cambiado el dibujo sin cambiar de nombre
         a.mascota = None;
     });
@@ -738,9 +1113,23 @@ fn releer() {
     }
 }
 
+/// Si el color de todos sigue al de Windows y allí ha cambiado, lo pone. Dice si hay que repintar.
+fn seguir_a_windows() -> bool {
+    con(|a| {
+        let Some(c) = a.ajustes.color_windows.then(color_de_windows).flatten() else { return false };
+        if a.ajustes.detalle == c && Cual::TODOS.into_iter().all(|x| a.otros.de(x).detalle == c) {
+            return false;
+        }
+        a.guardar_ajustes(|x| x.detalle = c);
+        a.guardar_otros(|w| Cual::TODOS.into_iter().for_each(|x| w.de_mut(x).detalle = c));
+        true
+    }) == Some(true)
+}
+
 fn avisar_roto() {
     if let Some(Some(r)) = con(|a| a.roto.take()) {
-        aviso(&format!("Un archivo de ajustes estaba dañado. Se guardó como {}.", r.display()));
+        let nombre = r.file_name().unwrap_or_default().to_string_lossy();
+        aviso(&format!("Un archivo de ajustes estaba dañado. Se guardó como {nombre}."));
     }
 }
 
@@ -759,6 +1148,7 @@ fn con_animaciones() -> bool {
 
 fn minuto(vigia: HWND) {
     programar_minuto(vigia);
+    funciones::revisar();
     let (mut otro_fondo, mut perdido, mut escala) = (false, false, false);
     con(|a| {
         otro_fondo = a.revisar_fondo();
@@ -775,6 +1165,13 @@ fn minuto(vigia: HWND) {
     if con(|a| a.revisar_equipo()) == Some(true) {
         actualizar(Cual::Equipo);
     }
+    if con(|a| a.revisar_dia()) == Some(true) {
+        actualizar(Cual::Calendario);
+        actualizar(Cual::Cuenta);
+    }
+    if con(|a| a.revisar_clima()) == Some(true) {
+        actualizar(Cual::Clima);
+    }
     let reloj = con(|a| {
         let w = a.widgets.iter().find(|w| w.que == Que::Reloj)?;
         Some((w.v, a.posicion_guardada(Que::Reloj)))
@@ -786,7 +1183,9 @@ fn minuto(vigia: HWND) {
     let anima = con_animaciones();
     con(|a| {
         a.paseo = match a.sitio_mascota {
-            Some(desde) if anima && a.ajustes.mascota_visible => Some(Paseo { desde, inicio: Instant::now() }),
+            Some(desde) if anima && a.ajustes.mascota_visible && a.sonando.is_none() => {
+                Some(Paseo { desde, inicio: Instant::now(), fondo: None })
+            }
             _ => None,
         };
         let _ = a.pintar(v);
@@ -803,9 +1202,12 @@ fn paso_del_paseo(vigia: HWND) {
             let _ = unsafe { KillTimer(Some(vigia), T_PASEO) };
         }
         if let Some(v) = a.widgets.iter().find(|w| w.que == Que::Reloj).map(|w| w.v) {
-            let _ = a.pintar(v);
+            let _ = if a.paseo.is_some() { a.pintar_paseo(v) } else { a.pintar(v) };
         }
     });
+    if con(|a| a.paseo.is_none()) == Some(true) {
+        funciones::poner_capsula();
+    }
 }
 
 // ---------- Grupos ----------
@@ -824,13 +1226,52 @@ fn abrir_carpeta(nombre: &str) {
 }
 
 fn cerrar_abierto() {
-    let v = con(|a| {
-        let x = a.abierto.take()?;
+    let quitar = con(|a| {
+        let Some(x) = a.abierto.take() else { return vec![] };
         a.ultimo_cierre = Some((x.grupo, Instant::now()));
-        Some(x.v)
+        // Si aún se estaba yendo otra, ya no se espera
+        let mut quitar: Vec<HWND> = a.cerrando.take().into_iter().collect();
+        a.vuelos.retain(|f| !quitar.contains(&f.v));
+        let sale = a.forma_grupo(x.grupo).filter(|_| a.anima()).and_then(|chica| {
+            let g = a.retrato_abierto(&x)?;
+            a.cerrando = Some(x.v);
+            a.despegar(x.v, false, g, (chica, None), x.escala, 0);
+            a.volando(x.v).then_some(())
+        });
+        if sale.is_none() {
+            a.cerrando = None;
+            a.vuelos.retain(|f| f.v != x.v);
+            quitar.push(x.v);
+        } else {
+            // Ya no recibe el ratón
+            unsafe {
+                let e = GetWindowLongPtrW(x.v, GWL_EXSTYLE);
+                SetWindowLongPtrW(x.v, GWL_EXSTYLE, e | WS_EX_TRANSPARENT.0 as isize);
+            }
+        }
+        quitar
     });
-    if let Some(Some(v)) = v {
+    for v in quitar.unwrap_or_default() {
         let _ = unsafe { DestroyWindow(v) };
+    }
+}
+
+impl App {
+    /// La forma de un grupo en la pantalla, de donde sale su ventana.
+    fn forma_grupo(&self, id: u32) -> Option<Forma> {
+        let w = self.widgets.iter().find(|w| w.que == Que::Grupo(id))?;
+        let (k, e) = (w.escala, self.escena(w.que).0);
+        // Pila no tiene fondo: sale del montón de carpetas
+        let (r, radio) = funda(&e).map_or((Rect::new(35.0, 22.0, 60.0, 60.0), 14.0), |f| (f.r, f.radio));
+        let (x, y) = (w.x as f32 + (r.x - e.caja.x) * k, w.y as f32 + (r.y - e.caja.y) * k);
+        Some((Rect::new(x, y, r.w * k, r.h * k), radio * k))
+    }
+    fn retrato_abierto(&self, x: &Abierto) -> Option<Retrato> {
+        let (f, k) = (funda(&x.escena)?, x.escala);
+        let con_fondo = self.ajustes.movimiento == Movimiento::Fundido;
+        let foto = self.pintor.foto(&x.escena, k, 0, &x.imagenes.lista, con_fondo).ok()?;
+        let r = Rect::new(x.x as f32, x.y as f32, f.r.w * k, f.r.h * k);
+        Some(Retrato { forma: (r, f.radio * k), foto, escena: x.escena.clone() })
     }
 }
 
@@ -870,6 +1311,12 @@ fn abrir_grupo(id: u32) {
             imagenes,
             sobre: None,
         });
+        if a.anima()
+            && let Some(chica) = a.forma_grupo(id)
+            && let Some(g) = a.abierto.as_ref().and_then(|x| a.retrato_abierto(x))
+        {
+            a.despegar(v, true, g, (chica, None), escala, 0);
+        }
         a.pintar_abierto().ok()
     });
     unsafe {
@@ -905,11 +1352,17 @@ extern "system" fn proceso_abierto(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
             }
         },
         WM_MOUSEMOVE => {
-            let i = con(|a| a.abierto.as_ref().and_then(sobre)).flatten();
-            elegir(i);
+            // Hasta que no está abierta, sus carpetas no están en su sitio
+            if con(|a| a.volando(v)) == Some(false) {
+                elegir(con(|a| a.abierto.as_ref().and_then(sobre)).flatten());
+            }
         }
         WM_LBUTTONUP => {
-            let n = con(|a| a.abierto.as_ref().and_then(|x| x.carpetas.get(sobre(x)?).cloned())).flatten();
+            let n = con(|a| {
+                let x = a.abierto.as_ref().filter(|_| !a.volando(v))?;
+                x.carpetas.get(sobre(x)?).cloned()
+            })
+            .flatten();
             if let Some(n) = n {
                 cerrar_abierto();
                 abrir_carpeta(&n);
@@ -948,7 +1401,7 @@ extern "system" fn proceso_abierto(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
     LRESULT(0)
 }
 
-// ---------- Pendientes, Puertos y Equipo ----------
+// ---------- Los demás widgets ----------
 
 fn ventana_de(c: Cual) -> Option<HWND> {
     con(|a| a.widgets.iter().find(|w| w.que == Que::Otro(c)).map(|w| w.v)).flatten()
@@ -961,15 +1414,41 @@ fn actualizar(c: Cual) {
 }
 
 fn desplegar(c: Cual, si: bool) {
-    con(|a| a.desplegado[c as usize] = si);
+    let Some(v) = ventana_de(c) else { return };
+    let antes = con(|a| {
+        let r = a.retrato(v).filter(|_| a.anima());
+        a.callado = r.is_some();
+        a.desplegado[c as usize] = si;
+        if c == Cual::Calendario && !si {
+            a.info.mes = 0;
+        }
+        r
+    });
     actualizar(c);
+    con(|a| {
+        a.callado = false;
+        let Some(antes) = antes.flatten() else { return };
+        let ahora = a.retrato(v);
+        let area = |r: &Retrato| r.forma.0.w * r.forma.0.h;
+        if let Some(ahora) = ahora
+            && area(&ahora) != area(&antes)
+        {
+            let abre = area(&ahora) > area(&antes);
+            let (grande, chica) = if abre { (ahora, antes) } else { (antes, ahora) };
+            let (k, detalle) = (a.escala(Que::Otro(c)), a.otros.de(c).detalle);
+            a.despegar(v, abre, grande, (chica.forma, Some(chica.foto)), k, detalle);
+        }
+        if !a.volando(v) {
+            let _ = a.pintar(v);
+        }
+    });
     vigilar_fuera();
 }
 
 /// Mientras haya un círculo desplegado, mira si se pulsa fuera. El resto del tiempo no cuesta nada.
 fn vigilar_fuera() {
     con(|a| unsafe {
-        if Cual::TODOS.into_iter().any(|c| a.otros.de(c).compacto && a.abierto(c)) {
+        if a.capsula || Cual::TODOS.into_iter().any(|c| a.otros.de(c).compacto && a.abierto(c)) {
             olvidar_pulsaciones();
             SetTimer(Some(a.vigia), T_FUERA, 120, None);
         } else {
@@ -1000,6 +1479,7 @@ fn mirar_fuera() {
     };
     if (raton && !nuestro()) || (esc && NUEVA.get().is_none() && en_escritorio()) {
         cerrar_nueva(true);
+        funciones::ver(false);
         for c in Cual::TODOS {
             if con(|a| a.otros.de(c).compacto && a.abierto(c)) == Some(true) {
                 desplegar(c, false);
@@ -1018,8 +1498,20 @@ fn hacer(a: Accion, v: HWND) {
             con(|a| a.guardar_pendientes(|p| p.limpiar()));
             actualizar(Cual::Pendientes);
         }
-        Accion::Nueva if NUEVA.get().is_some() => cerrar_nueva(true),
-        Accion::Nueva => abrir_nueva(v),
+        Accion::Nueva | Accion::NuevaFecha if NUEVA.get().is_some() => cerrar_nueva(true),
+        Accion::Nueva | Accion::NuevaFecha => abrir_nueva(v, a == Accion::NuevaFecha),
+        Accion::QuitarFecha(i) => {
+            cerrar_nueva(false);
+            con(|a| a.guardar_fechas(|f| f.quitar(i)));
+            actualizar(Cual::Cuenta);
+        }
+        Accion::Mes(n) => {
+            con(|a| a.info.mes = (a.info.mes + n as i32).clamp(-1200, 1200));
+            actualizar(Cual::Calendario);
+        }
+        Accion::Musica(o) => {
+            con(|a| a.escucha.iter().for_each(|e| e.mandar(o)));
+        }
         Accion::AbrirPuerto(p) => {
             let r = std::env::current_exe().and_then(|yo| Command::new(yo).arg("--web").arg(p.to_string()).spawn());
             if r.is_err() {
@@ -1031,13 +1523,10 @@ fn hacer(a: Accion, v: HWND) {
 }
 
 fn cerrar_puerto(puerto: u16) {
-    if PREGUNTANDO.get() {
-        return;
-    }
-    let Some(Some((vigia, p, otros))) = con(|a| {
+    let Some(Some((p, otros))) = con(|a| {
         let p = a.info.puertos.iter().find(|p| p.puerto == puerto)?.clone();
         let otros = a.info.puertos.iter().filter(|o| o.pid == p.pid && o.puerto != puerto);
-        Some((a.vigia, p.clone(), otros.map(|o| o.puerto.to_string()).collect::<Vec<_>>()))
+        Some((p.clone(), otros.map(|o| o.puerto.to_string()).collect::<Vec<_>>()))
     }) else {
         return;
     };
@@ -1046,68 +1535,51 @@ fn cerrar_puerto(puerto: u16) {
     let sigue = sistema::escuchas().contains(&(puerto, p.pid));
     if sigue {
         let Ok(proceso) = proceso else { return aviso(&format!("Windows no deja cerrar {}.", p.programa)) };
-        let de = if p.proyecto.is_empty() { String::new() } else { format!(" de «{}»", p.proyecto) };
-        let mas = if otros.is_empty() { String::new() } else { format!(" También usa: {}.", otros.join(", ")) };
-        let texto = format!(
-            "¿Cerrar {}{de}, que usa el puerto {puerto}?{mas}\n\nEl programa termina al momento y lo que no haya guardado se pierde.",
-            p.programa
-        );
-        PREGUNTANDO.set(true);
-        let modo = MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2 | MB_SETFOREGROUND | MB_TOPMOST;
-        let r = unsafe { MessageBoxW(Some(vigia), &HSTRING::from(texto), w!("Vitral"), modo) };
-        PREGUNTANDO.set(false);
-        if r != IDYES {
-            return;
+        let mut datos = vec![("Puerto", puerto.to_string())];
+        if !p.proyecto.is_empty() {
+            datos.push(("Proyecto", p.proyecto));
         }
-        if proceso.terminar().is_err() {
-            return aviso(&format!("No se ha podido cerrar {}.", p.programa));
+        if !otros.is_empty() {
+            datos.push(("También usa", otros.join(", ")));
         }
+        return avisos::preguntar(p.programa, datos, proceso);
     }
-    unsafe { SetTimer(Some(vigia), T_PUERTOS, 300, None) };
+    mirar_puertos();
 }
 
-/// Una línea para escribir, justo debajo del widget.
-fn abrir_nueva(widget: HWND) {
+fn mirar_puertos() {
+    if let Some(vigia) = con(|a| a.vigia) {
+        unsafe { SetTimer(Some(vigia), T_PUERTOS, 300, None) };
+    }
+}
+
+const ID_TEXTO: i32 = 1;
+const ID_FECHA: i32 = 2;
+const ID_ANADIR: i32 = 3;
+
+/// Una línea para escribir un pendiente, o dos y un botón para una fecha, justo debajo del widget.
+fn abrir_nueva(widget: HWND, fecha: bool) {
     let Some(Some((x, y, an, al, k))) =
         con(|a| a.widget(widget).map(|w| (w.x, w.y, w.lienzo.ancho, w.lienzo.alto, w.escala)))
     else {
         return;
     };
     let px = |n: f32| (n * k).round() as i32;
-    let (g, w, h) = (area(), an - px(8.0), px(44.0));
+    let g = area();
+    let (w, h) = ((an - px(8.0)).max(px(240.0)), px(if fecha { 134.0 } else { 44.0 }));
     let debajo = y + al;
     let y = if (debajo + h) as f32 <= g.y + g.h { debajo } else { y - h };
+    let x = (x + px(4.0)).min((g.x + g.w) as i32 - w);
     unsafe {
         let Ok(modulo) = GetModuleHandleW(None) else { return };
         let modulo = Some(modulo.into());
         let ex = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
-        let nombre = w!("Nuevo pendiente");
-        let Ok(v) = CreateWindowExW(ex, CLASE_NUEVA, nombre, WS_POPUP, x + px(4.0), y, w, h, None, None, modulo, None)
-        else {
+        let nombre = if fecha { w!("Nueva fecha") } else { w!("Nuevo pendiente") };
+        let Ok(v) = CreateWindowExW(ex, CLASE_NUEVA, nombre, WS_POPUP, x, y, w, h, None, None, modulo, None) else {
             return;
         };
         let c = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(v, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const c).cast(), 4);
-        let estilo = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
-        let alto = px(26.0);
-        let caja = (px(14.0), (h - alto) / 2, w - px(28.0), alto);
-        let Ok(e) = CreateWindowExW(
-            Default::default(),
-            w!("EDIT"),
-            None,
-            estilo,
-            caja.0,
-            caja.1,
-            caja.2,
-            caja.3,
-            Some(v),
-            None,
-            modulo,
-            None,
-        ) else {
-            let _ = DestroyWindow(v);
-            return;
-        };
         let letra = CreateFontW(
             -px(18.0),
             0,
@@ -1125,10 +1597,46 @@ fn abrir_nueva(widget: HWND) {
             w!("Segoe UI Variable Text"),
         );
         SetWindowLongPtrW(v, GWLP_USERDATA, letra.0 as isize);
-        SendMessageW(e, WM_SETFONT, Some(WPARAM(letra.0 as usize)), Some(LPARAM(0)));
-        SendMessageW(e, EM_SETLIMITTEXT, Some(WPARAM(60)), Some(LPARAM(0)));
-        let pista = w!("Escribe y pulsa Intro");
-        SendMessageW(e, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(pista.as_ptr() as isize)));
+        let poner = |clase, texto, estilo: i32, id: i32, r: (f32, f32), alto: f32| {
+            let e = CreateWindowExW(
+                Default::default(),
+                clase,
+                texto,
+                WS_CHILD | WS_VISIBLE | WINDOW_STYLE(estilo as u32),
+                px(r.0),
+                px(r.1),
+                w - 2 * px(r.0),
+                px(alto),
+                Some(v),
+                Some(HMENU(id as usize as *mut _)),
+                modulo,
+                None,
+            )?;
+            SendMessageW(e, WM_SETFONT, Some(WPARAM(letra.0 as usize)), Some(LPARAM(0)));
+            Result::Ok(e)
+        };
+        let campo = |id, y, largo: usize, pista: PCWSTR| {
+            let e = poner(w!("EDIT"), PCWSTR::null(), ES_AUTOHSCROLL, id, (14.0, y), 26.0)?;
+            SendMessageW(e, EM_SETLIMITTEXT, Some(WPARAM(largo)), Some(LPARAM(0)));
+            SendMessageW(e, EM_SETCUEBANNER, Some(WPARAM(1)), Some(LPARAM(pista.0 as isize)));
+            Result::Ok(e)
+        };
+        let primero = if fecha {
+            campo(ID_TEXTO, 9.0, 30, w!("Qué esperas")).and_then(|e| {
+                let f = hoy().sumar(7);
+                let f = HSTRING::from(format!("{:02}/{:02}/{}", f.dia, f.mes, f.ano));
+                SetWindowTextW(campo(ID_FECHA, 50.0, 10, w!("Día/mes/año"))?, &f)?;
+                poner(w!("BUTTON"), w!("Añadir"), BS_OWNERDRAW, ID_ANADIR, (8.0, 90.0), 36.0)?;
+                Ok(e)
+            })
+        } else {
+            campo(ID_TEXTO, 9.0, 60, w!("Escribe y pulsa Intro"))
+        };
+        let Ok(e) = primero else {
+            let _ = DestroyWindow(v);
+            return;
+        };
+        ES_FECHA.set(fecha);
         NUEVA.set(Some(v));
         let _ = ShowWindow(v, SW_SHOW);
         let _ = SetForegroundWindow(v);
@@ -1136,21 +1644,84 @@ fn abrir_nueva(widget: HWND) {
     }
 }
 
+fn escrito(v: HWND, id: i32) -> String {
+    let mut b = [0u16; 128];
+    let n = unsafe { GetDlgItem(Some(v), id).map_or(0, |e| GetWindowTextW(e, &mut b)) };
+    String::from_utf16_lossy(&b[..n as usize])
+}
+
 fn cerrar_nueva(guardar: bool) {
     let Some(v) = NUEVA.take() else { return };
-    let mut b = [0u16; 128];
-    let texto = unsafe {
-        let n = FindWindowExW(Some(v), None, w!("EDIT"), None).map_or(0, |e| GetWindowTextW(e, &mut b));
-        let _ = DestroyWindow(v);
-        String::from_utf16_lossy(&b[..n as usize])
+    let (texto, fecha) = (escrito(v, ID_TEXTO), ES_FECHA.get().then(|| escrito(v, ID_FECHA)));
+    let _ = unsafe { DestroyWindow(v) };
+    if !guardar || texto.trim().is_empty() {
+        return;
+    }
+    match fecha {
+        None => {
+            con(|a| {
+                a.guardar_pendientes(|p| {
+                    p.anadir(&texto);
+                })
+            });
+            actualizar(Cual::Pendientes);
+        }
+        Some(f) => {
+            // Una fecha pasada no se vería nunca
+            let Some(f) = Fecha::leer(&f, hoy()).filter(|f| *f >= hoy()) else { return };
+            con(|a| {
+                a.guardar_fechas(|x| {
+                    x.anadir(&texto, f);
+                })
+            });
+            actualizar(Cual::Cuenta);
+        }
+    }
+}
+
+/// Guarda la fecha o lleva el cursor a lo que está mal.
+fn aceptar_fecha() {
+    let Some(v) = NUEVA.get() else { return };
+    let mal = if escrito(v, ID_TEXTO).trim().is_empty() {
+        ID_TEXTO
+    } else if Fecha::leer(&escrito(v, ID_FECHA), hoy()).is_none_or(|f| f < hoy()) {
+        ID_FECHA
+    } else {
+        return cerrar_nueva(true);
     };
-    if guardar && !texto.trim().is_empty() {
-        con(|a| {
-            a.guardar_pendientes(|p| {
-                p.anadir(&texto);
-            })
-        });
-        actualizar(Cual::Pendientes);
+    enfocar(v, mal);
+}
+fn otro_campo() {
+    let Some(v) = NUEVA.get() else { return };
+    let en_texto = unsafe { GetDlgItem(Some(v), ID_TEXTO).is_ok_and(|e| e == GetFocus()) };
+    enfocar(v, if en_texto { ID_FECHA } else { ID_TEXTO });
+}
+fn enfocar(v: HWND, id: i32) {
+    unsafe {
+        if let Ok(e) = GetDlgItem(Some(v), id) {
+            let _ = SetFocus(Some(e));
+            SendMessageW(e, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
+        }
+    }
+}
+
+/// El botón «Añadir», con el color del widget.
+fn pintar_anadir(d: &DRAWITEMSTRUCT) {
+    let detalle = con(|a| a.otros.de(Cual::Cuenta).detalle).unwrap_or(NARANJA);
+    let gdi = |c: u32| COLORREF((c & 0xff) << 16 | (c & 0xff00) | (c >> 16 & 0xff));
+    unsafe {
+        let mut r = d.rcItem;
+        SetDCBrushColor(d.hDC, COLORREF(0x28_26_26));
+        FillRect(d.hDC, &r, HBRUSH(GetStockObject(DC_BRUSH).0));
+        SelectObject(d.hDC, GetStockObject(DC_BRUSH));
+        SelectObject(d.hDC, GetStockObject(NULL_PEN));
+        SetDCBrushColor(d.hDC, gdi(detalle));
+        let q = (r.bottom - r.top) / 2;
+        let _ = RoundRect(d.hDC, r.left, r.top, r.right + 1, r.bottom + 1, q, q);
+        SetTextColor(d.hDC, gdi(Color::Sobre.rgba(detalle) >> 8));
+        SetBkMode(d.hDC, TRANSPARENT);
+        let mut t: Vec<u16> = "Añadir".encode_utf16().collect();
+        DrawTextW(d.hDC, &mut t, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
     }
 }
 
@@ -1173,6 +1744,15 @@ extern "system" fn proceso_nueva(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                 FillRect(dc, &r, HBRUSH(GetStockObject(DC_BRUSH).0));
                 return LRESULT(1);
             }
+            WM_COMMAND if w.0 == ID_ANADIR as usize => {
+                if let Ok(vigia) = FindWindowW(CLASE_VIGIA, None) {
+                    let _ = PostMessageW(Some(vigia), MSJ_ACEPTAR_NUEVA, WPARAM(v.0 as usize), LPARAM(0));
+                }
+            }
+            WM_DRAWITEM => {
+                pintar_anadir(&*(l.0 as *const DRAWITEMSTRUCT));
+                return LRESULT(1);
+            }
             WM_ACTIVATE if w.0 & 0xffff == WA_INACTIVE as usize => {
                 if let Ok(vigia) = FindWindowW(CLASE_VIGIA, None) {
                     let _ = PostMessageW(Some(vigia), MSJ_CERRAR_NUEVA, WPARAM(v.0 as usize), LPARAM(0));
@@ -1187,14 +1767,20 @@ extern "system" fn proceso_nueva(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
     }
 }
 
-/// Intro y Esc en la línea de un pendiente. Devuelve si el mensaje era para eso.
+/// Intro, Esc y Tab en la ventana de escribir. Devuelve si el mensaje era para eso.
 fn tecla_de_nueva(m: &MSG) -> bool {
     let suya = NUEVA.get().is_some_and(|v| unsafe { GetParent(m.hwnd) }.is_ok_and(|p| p == v));
     let tecla = VIRTUAL_KEY(m.wParam.0 as u16);
-    if !suya || m.message != WM_KEYDOWN || (tecla != VK_RETURN && tecla != VK_ESCAPE) {
+    if !suya || m.message != WM_KEYDOWN {
         return false;
     }
-    cerrar_nueva(tecla == VK_RETURN);
+    match tecla {
+        VK_TAB if ES_FECHA.get() => otro_campo(),
+        VK_RETURN if ES_FECHA.get() => aceptar_fecha(),
+        VK_RETURN => cerrar_nueva(true),
+        VK_ESCAPE => cerrar_nueva(false),
+        _ => return false,
+    }
     true
 }
 
@@ -1205,12 +1791,16 @@ extern "system" fn proceso_widget(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
         match m {
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             WM_LBUTTONDOWN => {
+                avisos::cerrar_menu();
                 if let Some(Some((x, y))) = con(|a| a.widget(v).map(|w| (w.x, w.y))) {
                     ARRASTRE.set(Some(Arrastre { v, cursor: cursor(), x, y, movido: false }));
                     SetCapture(v);
                 }
             }
             WM_MOUSEMOVE => {
+                if ARRASTRE.get().is_none() {
+                    sobre_pausa(v, Some(((l.0 & 0xffff) as i16 as f32, (l.0 >> 16 & 0xffff) as i16 as f32)));
+                }
                 if let Some(mut a) = ARRASTRE.get().filter(|a| a.v == v) {
                     let c = cursor();
                     let (dx, dy) = (c.x - a.cursor.x, c.y - a.cursor.y);
@@ -1228,6 +1818,8 @@ extern "system" fn proceso_widget(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                     if !a.movido {
                         cerrar_abierto();
                         cerrar_nueva(true);
+                        avisos::cerrar_funciones();
+                        con(|p| p.aterrizar(v));
                     }
                     a.movido = true;
                     ARRASTRE.set(Some(a));
@@ -1238,6 +1830,11 @@ extern "system" fn proceso_widget(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                     });
                     let (x, y) = en_madre(v, a.x + dx, a.y + dy);
                     let _ = SetWindowPos(v, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+                    match con(|p| p.widget(v).map(|w| w.que)).flatten() {
+                        Some(Que::Reloj) => funciones::seguir(),
+                        Some(Que::Capsula) => _ = con(|p| p.llevar_capsula()),
+                        _ => {}
+                    }
                 }
             }
             WM_LBUTTONUP => {
@@ -1256,6 +1853,7 @@ extern "system" fn proceso_widget(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 }
             }
             WM_RBUTTONUP => menu_widget(v),
+            WM_MOUSELEAVE => sobre_pausa(v, None),
             _ => return DefWindowProcW(v, m, w, l),
         }
         LRESULT(0)
@@ -1263,6 +1861,10 @@ extern "system" fn proceso_widget(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
 }
 
 fn soltar(v: HWND) {
+    if con(|a| a.widget(v).is_some_and(|w| w.que == Que::Capsula)) == Some(true) {
+        olvidar_pulsaciones();
+        return funciones::soltar_capsula();
+    }
     // Desplegado no se aparta de los iconos: ya lo hará al recogerse
     let suelto = con(|a| {
         let w = a.widget(v)?;
@@ -1291,10 +1893,23 @@ fn soltar(v: HWND) {
 fn clic(v: HWND, l: LPARAM) {
     let (x, y) = ((l.0 & 0xffff) as i16 as f32, (l.0 >> 16 & 0xffff) as i16 as f32);
     olvidar_pulsaciones();
+    match con(|a| a.widget(v).map(|w| w.que)).flatten() {
+        Some(Que::Reloj) => {
+            if let Some((true, si)) = con(|a| (a.ajustes.funciones, !a.capsula)) {
+                funciones::ver(si);
+            }
+            return;
+        }
+        Some(Que::Capsula) => return funciones::tocar_capsula(v, x, y),
+        _ => {}
+    }
     let otro = con(|a| {
         let w = a.widget(v)?;
         let Que::Otro(c) = w.que else { return None };
+        // A medio abrir los botones no están en su sitio: tocarlo da la vuelta
         let i = w.zonas.iter().position(|z| z.contiene(x / w.escala, y / w.escala));
+        let i = i.filter(|_| !a.volando(v));
+        let w = a.widgets.iter().find(|w| w.v == v)?;
         Some((c, i.map(|i| w.acciones[i]), se_despliega(c, a.otros.de(c)), a.desplegado[c as usize]))
     });
     if let Some((c, accion, plegable, abierto)) = otro.flatten() {
@@ -1321,84 +1936,29 @@ fn clic(v: HWND, l: LPARAM) {
     }
 }
 
-/// Enseña un menú junto al cursor y devuelve la opción elegida, empezando en 1. Un texto vacío separa.
-fn menu(opciones: &[&str]) -> usize {
-    let Some(vigia) = con(|a| a.vigia) else { return 0 };
-    unsafe {
-        let Ok(m) = CreatePopupMenu() else { return 0 };
-        for (i, o) in opciones.iter().enumerate() {
-            let _ = if o.is_empty() {
-                AppendMenuW(m, MF_SEPARATOR, 0, None)
-            } else {
-                AppendMenuW(m, MF_STRING, i + 1, &HSTRING::from(*o))
-            };
-        }
-        let c = cursor();
-        // Sin esto el menú no se cierra al pulsar fuera
-        let _ = SetForegroundWindow(vigia);
-        let r = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, c.x, c.y, None, vigia, None);
-        let _ = DestroyMenu(m);
-        r.0 as usize
-    }
-}
-
 fn menu_widget(v: HWND) {
     let Some(Some(que)) = con(|a| a.widget(v).map(|w| w.que)) else { return };
     cerrar_abierto();
     cerrar_nueva(true);
-    match que {
-        Que::Otro(c) => {
-            let compacto = con(|a| a.otros.de(c).compacto) == Some(true);
-            let modo = if compacto { "Quitar modo compacto" } else { "Modo compacto" };
-            let configurar = format!("Configurar {}", c.nombre().to_lowercase());
-            match menu(&["Siguiente estilo", modo, &configurar, "", "Ocultar"]) {
-                1 => con(|a| a.guardar_otros(|w| w.de_mut(c).estilo = (w.de(c).estilo + 1) % 4)),
-                2 => con(|a| a.guardar_otros(|w| w.de_mut(c).compacto = !compacto)),
-                3 => return abrir_panel(["--pendientes", "--puertos", "--equipo"][c as usize]),
-                5 => con(|a| a.guardar_otros(|w| w.de_mut(c).visible = false)),
-                _ => return,
-            };
-            con(|a| a.desplegado[c as usize] = false);
-            refrescar(false);
-        }
-        Que::Reloj => {
-            let ops = ["Siguiente estilo", "Configurar reloj", "", "Bloquear posición", "Ocultar reloj"];
-            match menu(&ops) {
-                1 => {
-                    con(|a| a.guardar_ajustes(|x| x.estilo = x.estilo.siguiente()));
-                }
-                2 => return abrir_panel("--reloj"),
-                4 => {
-                    con(|a| a.guardar_ajustes(|x| x.bloqueado = true));
-                }
-                5 => {
-                    con(|a| a.guardar_ajustes(|x| x.visible = false));
-                }
-                _ => return,
+    avisos::menu(menu::De::Widget(if que == Que::Capsula { Que::Reloj } else { que }));
+}
+
+/// Marca el botón de pausa del círculo de Música si el ratón está encima.
+fn sobre_pausa(v: HWND, punto: Option<(f32, f32)>) {
+    let cambia = con(|a| {
+        let w = a.widgets.iter().find(|w| w.v == v && w.que == Que::Otro(Cual::Musica))?;
+        let circulo = a.otros.de(Cual::Musica).compacto && !a.abierto(Cual::Musica) && !a.volando(v);
+        let si = circulo && punto.is_some_and(|(x, y)| w.zonas.iter().any(|z| z.contiene(x / w.escala, y / w.escala)));
+        if a.info.sobre_pausa != si {
+            a.info.sobre_pausa = si;
+            if circulo {
+                let _ = a.pintar(v);
             }
-            refrescar(false);
         }
-        Que::Grupo(id) => {
-            let fijo = con(|a| a.grupos.de(id).is_some_and(|g| g.bloqueado)) == Some(true);
-            let bloqueo = if fijo { "Desbloquear posición" } else { "Bloquear posición" };
-            match menu(&["Siguiente estilo", "Configurar grupos", "", bloqueo, "Deshacer grupo"]) {
-                1 => {
-                    con(|a| {
-                        a.guardar_grupos(|g| g.de_mut(id).into_iter().for_each(|g| g.estilo = g.estilo.siguiente()))
-                    });
-                }
-                2 => return abrir_panel("--grupos"),
-                4 => {
-                    con(|a| a.guardar_grupos(|g| g.de_mut(id).into_iter().for_each(|g| g.bloqueado = !fijo)));
-                }
-                5 => {
-                    con(|a| a.guardar_grupos(|g| g.quitar(id)));
-                    poner_carpetas(true);
-                }
-                _ => return,
-            }
-            refrescar(false);
-        }
+        Some(si)
+    });
+    if cambia.flatten() == Some(true) {
+        avisos::avisar_al_salir(v);
     }
 }
 
@@ -1433,16 +1993,6 @@ fn copiar(donde: &mut [u16], texto: &str) {
     }
 }
 
-fn aviso(texto: &str) {
-    let Some(v) = con(|a| a.vigia) else { return };
-    let mut n = bandeja(v);
-    n.uFlags |= NIF_INFO;
-    n.dwInfoFlags = NIIF_WARNING;
-    copiar(&mut n.szInfoTitle, "Vitral");
-    copiar(&mut n.szInfo, texto);
-    let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &n) };
-}
-
 fn abrir_panel(pagina: &str) {
     let Ok(yo) = std::env::current_exe() else { return };
     let c = cursor();
@@ -1470,24 +2020,6 @@ fn alternar_panel() {
     }
 }
 
-fn menu_bandeja() {
-    let Some((visible, fijo)) = con(|a| (a.ajustes.visible, a.ajustes.bloqueado)) else { return };
-    let ver = if visible { "Ocultar reloj" } else { "Mostrar reloj" };
-    let bloqueo = if fijo { "Desbloquear reloj" } else { "Bloquear reloj" };
-    match menu(&["Configurar Vitral", "", ver, bloqueo, "", "Salir"]) {
-        1 => return abrir_panel("--inicio"),
-        3 => {
-            con(|a| a.guardar_ajustes(|x| x.visible = !visible));
-        }
-        4 => {
-            con(|a| a.guardar_ajustes(|x| x.bloqueado = !fijo));
-        }
-        6 => return salir(),
-        _ => return,
-    }
-    refrescar(false);
-}
-
 fn salir() {
     if SALIENDO.replace(true) {
         return;
@@ -1497,6 +2029,7 @@ fn salir() {
     }
     cerrar_abierto();
     cerrar_nueva(true);
+    funciones::callar();
     poner_carpetas(false);
     let Some((vigia, vs)) = con(|a| (a.vigia, a.widgets.drain(..).map(|w| w.v).collect::<Vec<_>>())) else { return };
     unsafe {
@@ -1531,6 +2064,7 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                 SetTimer(Some(v), w.0, 50, None);
             }
             MSJ_RELEER | MSJ_SALIR | MSJ_PANEL | MSJ_SITIO | MSJ_BANDEJA | MSJ_CERRAR_ABIERTO | MSJ_CERRAR_NUEVA
+            | MSJ_CLIMA | MSJ_MUSICA | MSJ_ACEPTAR_NUEVA | MSJ_PROBAR
                 if ocupada() =>
             {
                 let _ = PostMessageW(Some(v), m, w, l);
@@ -1539,6 +2073,17 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                 T_MINUTO => minuto(v),
                 T_PASEO => paso_del_paseo(v),
                 T_FUERA => mirar_fuera(),
+                T_CAPSULA => funciones::poner_capsula(),
+                T_SUENA => {
+                    let _ = KillTimer(Some(v), T_SUENA);
+                    funciones::revisar();
+                }
+                T_MECE => funciones::mecer(),
+                T_VUELO => {
+                    for v in con(|a| a.paso_de_vuelo()).unwrap_or_default() {
+                        let _ = DestroyWindow(v);
+                    }
+                }
                 T_PUERTOS => {
                     SetTimer(Some(v), T_PUERTOS, PUERTOS_MS, None);
                     if con(|a| a.revisar_puertos()) == Some(true) {
@@ -1550,6 +2095,12 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                     let _ = KillTimer(Some(v), T_EXPLORADOR);
                     poner_carpetas(true);
                     refrescar(true);
+                }
+                T_COLOR => {
+                    let _ = KillTimer(Some(v), T_COLOR);
+                    if seguir_a_windows() {
+                        refrescar(false);
+                    }
                 }
                 T_PANTALLA => {
                     let _ = KillTimer(Some(v), T_PANTALLA);
@@ -1563,7 +2114,7 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                 SetTimer(Some(v), T_MINUTO, 10, None);
                 return LRESULT(1);
             }
-            MSJ_RELEER | MSJ_SALIR | MSJ_PANEL | MSJ_SITIO if InSendMessage().as_bool() => {
+            MSJ_RELEER | MSJ_SALIR | MSJ_PANEL | MSJ_SITIO | MSJ_PROBAR if InSendMessage().as_bool() => {
                 let _ = PostMessageW(Some(v), m, w, l);
             }
             WM_DISPLAYCHANGE | WM_DPICHANGED => {
@@ -1571,6 +2122,10 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
             }
             WM_SETTINGCHANGE if w.0 == SPI_SETWORKAREA.0 as usize => {
                 SetTimer(Some(v), T_PANTALLA, 600, None);
+            }
+            // Al arrastrar en el selector de Windows llegan muchos: basta el último
+            WM_DWMCOLORIZATIONCOLORCHANGED | WM_SETTINGCHANGE => {
+                SetTimer(Some(v), T_COLOR, 300, None);
             }
             MSJ_RELEER => releer(),
             MSJ_SITIO => {
@@ -1599,10 +2154,30 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                     cerrar_nueva(true);
                 }
             }
+            MSJ_ACEPTAR_NUEVA => {
+                if NUEVA.get().is_some_and(|x| x.0 as usize == w.0) {
+                    aceptar_fecha();
+                }
+            }
+            MSJ_CLIMA => {
+                con(|a| {
+                    a.clima = leer_toml(&a.datos, "clima").unwrap_or_default().0;
+                    a.revisar_clima()
+                });
+                actualizar(Cual::Clima);
+            }
+            MSJ_MUSICA => {
+                con(|a| a.oir());
+                actualizar(Cual::Musica);
+            }
+            MSJ_PROBAR => {
+                let hora = con(|a| hora_completa(ahora().hora, ahora().minuto, a.ajustes.h24));
+                funciones::suena(Funcion::Alarma, hora.unwrap_or_default(), 0);
+            }
             MSJ_DIBUJOS => return LRESULT(con(|a| a.dibujos).unwrap_or(-1)),
             MSJ_BANDEJA => match l.0 as u32 {
                 WM_LBUTTONUP => alternar_panel(),
-                WM_RBUTTONUP => menu_bandeja(),
+                WM_RBUTTONUP => avisos::menu(menu::De::Barra),
                 _ => {}
             },
             // Si no va a arrancar solo, no deja carpetas ocultas al apagar
@@ -1628,11 +2203,16 @@ pub fn iniciar(escritorio: PathBuf, datos: PathBuf) -> Result<()> {
     unsafe {
         let modulo = GetModuleHandleW(None)?;
         type Proceso = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
-        let clases: [(PCWSTR, Proceso); 4] = [
+        let clases: [(PCWSTR, Proceso); 9] = [
             (CLASE_VIGIA, proceso_vigia),
             (CLASE_WIDGET, proceso_widget),
             (CLASE_ABIERTO, proceso_abierto),
             (CLASE_NUEVA, proceso_nueva),
+            (avisos::CLASE_PREGUNTA, avisos::proceso_cartel),
+            (avisos::CLASE_AVISO, avisos::proceso_cartel),
+            (avisos::CLASE_MENU, avisos::proceso_cartel),
+            (avisos::CLASE_FUNCIONES, avisos::proceso_cartel),
+            (avisos::CLASE_SUENA, avisos::proceso_cartel),
         ];
         for (nombre, f) in clases {
             RegisterClassW(&WNDCLASSW {
@@ -1648,19 +2228,28 @@ pub fn iniciar(escritorio: PathBuf, datos: PathBuf) -> Result<()> {
         let (grupos, grupos_rotos) = Grupos::leer(&datos).unwrap_or_default();
         let (otros, otros_rotos) = Widgets::leer(&datos).unwrap_or_default();
         let (pendientes, tareas_rotas) = Pendientes::leer(&datos).unwrap_or_default();
+        let (fechas, fechas_rotas) = Fechas::leer(&datos, hoy()).unwrap_or_default();
+        let (funciones, funciones_rotas) = Funciones::leer(&datos).unwrap_or_default();
         let mut app = App {
             vigia,
             pintor: Pintor::nuevo()?,
-            datos,
             escritorio,
             ajustes,
             grupos,
             otros,
-            info: Datos { tareas: pendientes.tareas, ..Default::default() },
+            info: Datos { tareas: pendientes.tareas, hoy: hoy(), fechas, ..Default::default() },
             escuchas: vec![],
-            desplegado: [false; 3],
+            desplegado: Default::default(),
             widgets: vec![],
             abierto: None,
+            cerrando: None,
+            vuelos: vec![],
+            callado: false,
+            escucha: None,
+            caratula: None,
+            version: 0,
+            clima: leer_toml(&datos, "clima").unwrap_or_default().0,
+            clima_pedido: None,
             ultimo_cierre: None,
             paseo: None,
             sitio_mascota: None,
@@ -1669,7 +2258,13 @@ pub fn iniciar(escritorio: PathBuf, datos: PathBuf) -> Result<()> {
             fondo_fecha: None,
             dibujos: 0,
             faltan: 0,
-            roto: roto.or(grupos_rotos).or(otros_rotos).or(tareas_rotas),
+            funciones,
+            capsula: false,
+            cuerpo: None,
+            visto: funciones::minuto_local(),
+            sonando: None,
+            roto: (roto.or(grupos_rotos).or(otros_rotos).or(tareas_rotas).or(fechas_rotas)).or(funciones_rotas),
+            datos,
         };
         app.revisar_fondo();
         APP.set(Some(app));
@@ -1678,9 +2273,11 @@ pub fn iniciar(escritorio: PathBuf, datos: PathBuf) -> Result<()> {
         if let Some(d) = con(|a| a.datos.clone()) {
             iconos::volver_con_calma(&ocultar::recoger_sitios(&d));
         }
+        seguir_a_windows();
         // Un archivo de grupos dañado no debe sacar al escritorio lo que estaba agrupado… ni perderlo: se muestra
         poner_carpetas(true);
         refrescar(false);
+        funciones::al_arrancar();
         programar_minuto(vigia);
         avisar_roto();
         let mut m = MSG::default();

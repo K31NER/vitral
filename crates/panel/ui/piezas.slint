@@ -98,6 +98,26 @@ export component Fila inherits Rectangle {
     }
 }
 
+// Varias opciones cortas y una sola elegida.
+export component Segmentos inherits Rectangle {
+    in property <[string]> lista;
+    in property <int> elegido;
+    in property <length> ancho: 50px;
+    callback elegir(int);
+    width: fila.preferred-width; height: 28px; border-radius: 7px; background: #ffffff14;
+    // Sin ancho, cada uno ocupa lo que su texto
+    fila := HorizontalLayout {
+        padding: 2px;
+        for t[i] in root.lista: Pulsable {
+            width: root.ancho > 0px ? root.ancho : nombre.preferred-width + 13px; height: 24px; border-radius: 5.5px;
+            background: i == root.elegido ? #6b6a70 : transparent;
+            etiqueta: t; marcable: true; marcado: i == root.elegido;
+            pulsado => { root.elegir(i); }
+            nombre := Texto { text: t; width: 100%; height: 100%; horizontal-alignment: center; }
+        }
+    }
+}
+
 export component Miniatura inherits Pulsable {
     in property <image> imagen;
     in property <string> nombre;
@@ -166,8 +186,14 @@ export component Colores inherits Rectangle {
     // Falso si cada widget tiene el suyo
     in property <bool> hay: true;
     property <bool> fijo: hay && (lista[0] == elegido || lista[1] == elegido || lista[2] == elegido || lista[3] == elegido || lista[4] == elegido);
+    // El círculo con el color de Windows, solo donde se ofrece
+    in property <bool> windows;
+    in property <bool> sigue;
+    in property <color> suyo;
+    in property <color> logo;
     callback pintar(color);
     callback elegir();
+    callback seguir();
     height: 46px;
     Rectangle { y: 0; height: 1px; background: Tema.linea; }
     HorizontalLayout {
@@ -175,7 +201,7 @@ export component Colores inherits Rectangle {
         VerticalLayout {
             alignment: center;
             Texto { text: root.titulo; }
-            if !root.hay || root.elegido != root.lista[0]: r := Pulsable {
+            if !root.hay || root.sigue || root.elegido != root.lista[0]: r := Pulsable {
                 height: 17px; width: rt.preferred-width; border-radius: 4px;
                 etiqueta: "Restablecer el color naranja";
                 pulsado => { root.pintar(root.lista[0]); }
@@ -187,8 +213,20 @@ export component Colores inherits Rectangle {
             alignment: center;
             HorizontalLayout {
                 spacing: 9px; padding-right: 2px;
+                if root.windows: Pulsable {
+                    width: 21px; height: 21px; border-radius: 10.5px;
+                    background: root.suyo;
+                    etiqueta: "El color de Windows";
+                    marcable: true; marcado: root.sigue;
+                    pulsado => { root.seguir(); }
+                    for i in 4: Rectangle {
+                        x: 5.6px + mod(i, 2) * 5.6px; y: 5.6px + floor(i / 2) * 5.6px;
+                        width: 4px; height: 4px; background: root.logo;
+                    }
+                    if root.sigue: Rectangle { x: -3px; y: -3px; width: 27px; height: 27px; border-radius: 13.5px; border-width: 1.5px; border-color: white; }
+                }
                 for c[i] in root.lista: Pulsable {
-                    property <bool> este: root.hay && c == root.elegido;
+                    property <bool> este: root.hay && !root.sigue && c == root.elegido;
                     width: 21px; height: 21px; border-radius: 10.5px;
                     background: c;
                     etiqueta: ["Naranja", "Rojo", "Amarillo", "Hielo", "Blanco"][i];
@@ -197,7 +235,7 @@ export component Colores inherits Rectangle {
                     if self.este: Rectangle { x: -3px; y: -3px; width: 27px; height: 27px; border-radius: 13.5px; border-width: 1.5px; border-color: white; }
                 }
                 Pulsable {
-                    property <bool> este: root.hay && !root.fijo;
+                    property <bool> este: root.hay && !root.sigue && !root.fijo;
                     width: 21px; height: 21px; border-radius: 10.5px;
                     background: @conic-gradient(#ff5555 0deg, #ffdd55 60deg, #55ee77 120deg, #55ddff 180deg, #7766ff 240deg, #ff55cc 300deg, #ff5555 360deg);
                     etiqueta: "Color personalizado";
@@ -325,6 +363,106 @@ export component Selector inherits Rectangle {
                 cambiado(t) => { root.escrito(t); }
                 soltado => { root.mal = false; }
             }
+        }
+    }
+}
+
+// Un número que se elige arrastrando o con las flechas.
+export component Barra inherits Rectangle {
+    in property <string> etiqueta;
+    in property <int> valor;
+    in property <int> minimo;
+    in property <int> maximo;
+    in property <int> paso: 5;
+    callback cambiar(int);
+    property <float> parte: (root.valor - root.minimo) / (root.maximo - root.minimo);
+    function mover(n: int) { root.cambiar(max(root.minimo, min(root.maximo, root.valor + n))); }
+    width: 176px; height: 22px;
+    accessible-role: slider;
+    accessible-label: root.etiqueta;
+    accessible-value: root.valor;
+    accessible-value-minimum: root.minimo;
+    accessible-value-maximum: root.maximo;
+    accessible-value-step: root.paso;
+    accessible-action-increment => { root.mover(root.paso); }
+    accessible-action-decrement => { root.mover(-root.paso); }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.mover(root.paso); return accept; }
+            if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.mover(-root.paso); return accept; }
+            reject
+        }
+    }
+    Rectangle { height: 4px; border-radius: 2px; background: #5a595e; }
+    Rectangle { x: 0; height: 4px; border-radius: 2px; width: parent.width * root.parte; background: Tema.acento; }
+    Rectangle {
+        x: (parent.width - 14px) * root.parte; width: 14px; height: 14px; border-radius: 7px;
+        background: fs.has-focus ? white : Tema.acento;
+    }
+    ta := TouchArea {
+        function poner() {
+            root.cambiar(round(root.minimo + (root.maximo - root.minimo) * max(0, min(1, (self.mouse-x - 7px) / (root.width - 14px)))));
+        }
+        moved => { if (self.pressed) { self.poner(); } }
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { self.poner(); } }
+    }
+}
+
+// Lo que no cabe se desplaza con la rueda o con una barra fina que se ensancha al acercarse.
+export component Desliza inherits Rectangle {
+    // Lo que mide el contenido; con uno basta
+    in property <length> alto;
+    in property <length> ancho;
+    in property <bool> tumbado;
+    // Hueco entre la barra y el borde
+    in property <length> margen: 3px;
+    property <length> largo: tumbado ? ancho : alto;
+    property <length> hueco: tumbado ? self.width : self.height;
+    property <length> sobra: max(0px, largo - hueco);
+    property <length> ido: tumbado ? -fl.content-x : -fl.content-y;
+    property <length> mango: max(28px, (hueco - 8px) * (hueco / max(largo, 1px)));
+    property <length> pista: hueco - 8px - mango;
+    function poner(v: length) {
+        if (tumbado) { fl.content-x = -max(0px, min(sobra, v)); } else { fl.content-y = -max(0px, min(sobra, v)); }
+    }
+    // Al quitar opciones no se queda más abajo del final
+    changed sobra => { root.poner(root.ido); }
+    clip: true;
+    fl := Flickable {
+        width: 100%; height: 100%;
+        interactive: false;
+        content-width: max(root.ancho, self.width);
+        content-height: max(root.alto, self.height);
+        @children
+    }
+    if root.sobra > 0px: ta := TouchArea {
+        property <bool> cerca: self.has-hover || self.pressed;
+        property <length> grosor: cerca ? 6px : 3px;
+        property <length> desde;
+        x: root.tumbado ? 0px : root.width - self.width; y: root.tumbado ? root.height - self.height : 0px;
+        width: root.tumbado ? root.width : 10px + root.margen; height: root.tumbado ? 10px + root.margen : root.height;
+        property <length> punto: root.tumbado ? self.mouse-x : self.mouse-y;
+        property <length> sitio: 4px + (root.pista > 0px ? root.pista * (root.ido / root.sobra) : 0px);
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.down) {
+                // Fuera del mango, salta hasta ahí
+                if (self.punto < self.sitio || self.punto > self.sitio + root.mango) {
+                    root.poner(root.sobra * ((self.punto - 4px - root.mango / 2) / max(root.pista, 1px)));
+                }
+                self.desde = self.punto - self.sitio;
+            }
+        }
+        moved => {
+            if (self.pressed) { root.poner(root.sobra * ((self.punto - self.desde - 4px) / max(root.pista, 1px))); }
+        }
+        animate grosor { duration: 120ms; easing: ease-out; }
+        Rectangle {
+            x: root.tumbado ? ta.sitio : ta.width - self.width - root.margen;
+            y: root.tumbado ? ta.height - self.height - root.margen : ta.sitio;
+            width: root.tumbado ? root.mango : ta.grosor; height: root.tumbado ? ta.grosor : root.mango;
+            border-radius: ta.grosor / 2;
+            background: ta.pressed ? #ffffffb0 : ta.cerca ? #ffffff80 : #ffffff48;
+            animate background { duration: 120ms; }
         }
     }
 }

@@ -1,4 +1,4 @@
-use crate::Estilo;
+use crate::{Estilo, Lado, Movimiento};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
@@ -13,6 +13,8 @@ pub struct Ajustes {
     pub estilo: Estilo,
     /// 0xRRGGBB
     pub detalle: u32,
+    /// El color de todos sigue al que se elija en Windows.
+    pub color_windows: bool,
     /// Porcentaje, de 60 a 130.
     pub tamano: u8,
     pub h24: bool,
@@ -21,6 +23,25 @@ pub struct Ajustes {
     pub mascota_visible: bool,
     pub mascota: String,
     pub bloqueado: bool,
+    /// Al abrir y cerrar grupos y widgets.
+    pub animaciones: bool,
+    pub movimiento: Movimiento,
+    /// Para el clima; vacía no se pregunta nada.
+    pub ciudad: String,
+    /// Alarma, temporizador y cronómetro al tocar el reloj.
+    pub funciones: bool,
+    pub lado: Lado,
+    /// En `Lado::Libre`: si van en pila y cuánto se apartan del reloj.
+    pub pila: bool,
+    pub libre: Option<(f32, f32)>,
+    /// `no`, `propio` o un archivo de la carpeta de sonidos de Windows, sin extensión.
+    pub sonido_alarma: String,
+    pub sonido_temporizador: String,
+    /// Ruta del archivo de audio elegido por el usuario.
+    pub sonido_propio: String,
+    pub volumen: u8,
+    /// Minutos.
+    pub posponer: u8,
     pub ultima: Option<(f32, f32)>,
     /// Una posición por fondo de pantalla.
     pub posiciones: BTreeMap<String, (f32, f32)>,
@@ -31,6 +52,7 @@ impl Default for Ajustes {
         Ajustes {
             estilo: Estilo::Pixel,
             detalle: 0xe07a55,
+            color_windows: false,
             tamano: 100,
             h24: false,
             visible: true,
@@ -38,6 +60,18 @@ impl Default for Ajustes {
             mascota_visible: true,
             mascota: "claude".into(),
             bloqueado: false,
+            animaciones: true,
+            movimiento: Movimiento::Rebote,
+            ciudad: String::new(),
+            funciones: false,
+            lado: Lado::Abajo,
+            pila: false,
+            libre: None,
+            sonido_alarma: "Alarm01".into(),
+            sonido_temporizador: "Ring05".into(),
+            sonido_propio: String::new(),
+            volumen: 70,
+            posponer: 5,
             ultima: None,
             posiciones: BTreeMap::new(),
         }
@@ -51,6 +85,8 @@ impl Ajustes {
         let (mut a, roto): (Ajustes, _) = leer_toml(carpeta, "ajustes")?;
         a.tamano = a.tamano.clamp(60, 130);
         a.detalle &= 0xffffff;
+        a.volumen = a.volumen.min(100);
+        a.posponer = a.posponer.clamp(1, 60);
         Ok((a, roto))
     }
     pub fn guardar(&self, carpeta: &Path) -> io::Result<()> {
@@ -64,6 +100,10 @@ impl Ajustes {
         a.guardar(carpeta)?;
         Ok((a, roto))
     }
+    /// La cápsula va en pila a los lados y, suelta, como se elija.
+    pub fn en_pila(&self) -> bool {
+        self.lado.lateral() || self.lado == Lado::Libre && self.pila
+    }
     pub fn posicion(&self, fondo: Option<&str>) -> Option<(f32, f32)> {
         fondo.and_then(|f| self.posiciones.get(f).copied()).or(self.ultima)
     }
@@ -73,6 +113,11 @@ impl Ajustes {
             self.posiciones.insert(f.into(), sitio);
         }
     }
+}
+
+/// 0xRRGGBB a partir del color de énfasis como lo guarda Windows, 0xAABBGGRR.
+pub fn acento(abgr: u32) -> u32 {
+    abgr.swap_bytes() >> 8
 }
 
 /// Reserva los archivos de ajustes hasta que se suelte. Lo respetan el reloj y el panel.

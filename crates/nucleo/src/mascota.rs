@@ -74,6 +74,38 @@ pub fn claude(a: Actividad, paso: bool) -> Vec<Trazo> {
     t
 }
 
+/// Claude con un despertador en alto, para cuando suena una alarma o el temporizador.
+pub fn claude_alarma() -> Vec<Trazo> {
+    const PIEL: u32 = 0xd97757;
+    const OJO: u32 = 0x1a1512;
+    const LUZ: u32 = 0xf0c04e;
+    [
+        (-4.0, -2.1, 1.0, 2.1, PIEL),
+        (1.0, -2.1, 1.0, 2.1, PIEL),
+        (-2.0, -2.1, 1.0, 2.1, PIEL),
+        (3.0, -2.1, 1.0, 2.1, PIEL),
+        (-5.0, -8.0, 10.0, 6.0, PIEL),
+        (-3.0, -6.5, 1.0, 1.8, OJO),
+        (2.0, -6.5, 1.0, 1.8, OJO),
+        (-6.9, -9.5, 2.0, 4.1, PIEL),
+        (4.9, -9.5, 2.0, 4.1, PIEL),
+        (-5.5, -15.0, 11.0, 0.8, 0xdedcd6),
+        (-4.5, -14.5, 9.0, 5.0, 0xe5484d),
+        (-3.5, -13.7, 7.0, 3.5, 0xf3f1ec),
+        (-0.3, -13.2, 0.6, 1.7, OJO),
+        (-0.3, -11.9, 1.9, 0.6, OJO),
+        (-6.0, -14.8, 2.0, 1.3, LUZ),
+        (4.0, -14.8, 2.0, 1.3, LUZ),
+        (-1.3, -4.1, 2.6, 1.3, OJO),
+        (-9.0, -12.5, 1.6, 0.6, LUZ),
+        (7.4, -12.5, 1.6, 0.6, LUZ),
+        (-9.4, -10.5, 1.6, 0.6, LUZ),
+        (7.8, -10.5, 1.6, 0.6, LUZ),
+    ]
+    .map(|(x, y, w, h, c)| Trazo::Rect { r: Rect::new(x, y, w, h), radio: 0.0, color: Color::Fijo(c << 8 | 0xff) })
+    .into()
+}
+
 /// Cada dibujo de un set de mascota propio.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pose {
@@ -84,13 +116,15 @@ pub enum Pose {
     Come,
     Musica,
     Camina,
+    /// Mientras suena una alarma o el temporizador.
+    Alarma,
 }
 
 impl Pose {
-    pub const TODAS: [Pose; 7] =
-        [Pose::Base, Pose::Duerme, Pose::Cafe, Pose::Trabaja, Pose::Come, Pose::Musica, Pose::Camina];
+    pub const TODAS: [Pose; 8] =
+        [Pose::Base, Pose::Duerme, Pose::Cafe, Pose::Trabaja, Pose::Come, Pose::Musica, Pose::Camina, Pose::Alarma];
     pub fn archivo(self) -> &'static str {
-        ["base", "duerme", "cafe", "trabaja", "come", "musica", "camina"][self as usize]
+        ["base", "duerme", "cafe", "trabaja", "come", "musica", "camina", "alarma"][self as usize]
     }
 }
 

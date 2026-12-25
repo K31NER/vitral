@@ -1,22 +1,33 @@
 //! Qué se dibuja y dónde. No sabe nada de ventanas.
 mod ajustes;
+mod animacion;
+mod clima;
 mod escena;
 mod estilos;
+mod fechas;
 mod fondo;
+mod funciones;
 mod grupos;
 mod mascota;
 mod momento;
 mod widgets;
 mod zonas;
 
-pub use ajustes::{Ajustes, guardar_toml, leer_toml};
+pub use ajustes::{Ajustes, acento, guardar_toml, leer_toml};
+pub use animacion::*;
+pub use clima::*;
 pub use escena::*;
+pub use estilos::aviso::{componer_aviso, componer_pregunta};
+pub use estilos::funciones::{Editor, Toque, componer_capsula, componer_funciones, componer_suena};
 pub use estilos::grupo::{componer_abierto, componer_grupo, junto_a};
-pub use estilos::widget::{Accion, componer_widget, se_despliega};
+pub use estilos::menu::{Cabecera, IconoMenu, Menu, Opcion, componer_menu};
+pub use estilos::widget::{Accion, Orden, componer_widget, se_despliega};
 pub use estilos::{Estilo, Opciones, componer};
+pub use fechas::*;
 pub use fondo::fondo_activo;
+pub use funciones::*;
 pub use grupos::{EstiloGrupo, Grupo, Grupos, MAX_CARPETAS};
-pub use mascota::{Pose, claude, imagen_mascota};
+pub use mascota::{Pose, claude, claude_alarma, imagen_mascota};
 pub use momento::{Actividad, Momento};
 pub use widgets::*;
 pub use zonas::colocar;

@@ -48,7 +48,7 @@ impl Color {
 }
 
 /// Luminancia relativa, de 0 a 1.
-fn luz(c: u32) -> f32 {
+pub fn luz(c: u32) -> f32 {
     let v = |d: u32| {
         let v = (c >> d & 0xff) as f32 / 255.0;
         if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
@@ -60,6 +60,7 @@ fn luz(c: u32) -> f32 {
 pub enum Letra {
     Fina,
     Normal,
+    Media,
     Semi,
     Mono,
     Nota,
@@ -76,6 +77,7 @@ impl Letra {
     pub fn peso(self) -> i32 {
         match self {
             Letra::Fina => 300,
+            Letra::Media => 500,
             Letra::Semi => 600,
             _ => 400,
         }
@@ -131,6 +133,13 @@ pub enum Trazo {
         color: Color,
         tachado: bool,
     },
+    /// De `de` a `a` (0xRRGGBBAA), de arriba a la izquierda a abajo a la derecha.
+    Degradado {
+        r: Rect,
+        radio: f32,
+        de: u32,
+        a: u32,
+    },
     /// Imagen número `cual` de las que lleve la ventana, girada `giro` grados desde el centro de su base.
     Imagen {
         r: Rect,
@@ -166,7 +175,7 @@ impl SitioMascota {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Escena {
     pub trazos: Vec<Trazo>,
     pub mascota: Option<SitioMascota>,
@@ -266,6 +275,19 @@ fn trazos_svg(s: &mut String, trazos: &[Trazo], detalle: u32) {
                     if letra.familia().starts_with("Segoe UI") { "Segoe UI" } else { letra.familia() },
                     letra.peso(),
                     estilo(true, 0.0, *color)
+                )
+            }
+            Trazo::Degradado { r, radio, de, a } => {
+                let id = s.len();
+                write!(
+                    s,
+                    r##"<linearGradient id="g{id}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#{:06x}"/><stop offset="1" stop-color="#{:06x}"/></linearGradient><rect x="{}" y="{}" width="{}" height="{}" rx="{radio}" fill="url(#g{id})"/>"##,
+                    de >> 8,
+                    a >> 8,
+                    r.x,
+                    r.y,
+                    r.w,
+                    r.h
                 )
             }
             // En las miniaturas del panel, una carpeta genérica

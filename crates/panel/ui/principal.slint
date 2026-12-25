@@ -1,5 +1,4 @@
-import { ScrollView } from "std-widgets.slint";
-import { Tema, Texto, Pulsable, Interruptor, Boton, Fila, Miniatura, Campo, Trazo, Colores, Selector } from "piezas.slint";
+import { Tema, Texto, Pulsable, Interruptor, Boton, Fila, Segmentos, Miniatura, Campo, Trazo, Colores, Selector, Barra, Desliza } from "piezas.slint";
 
 export struct Vista { id: string, nombre: string, imagen: image, propia: bool }
 export struct GrupoVista { id: int, nombre: string, cuantas: int, imagen: image }
@@ -9,6 +8,8 @@ export struct Carpeta { nombre: string, dentro: bool, otro: string }
 export struct OtroVista { pagina: string, nombre: string, nota: string, imagen: image, visible: bool }
 export struct EstiloVista { nombre: string, nota: string, imagen: image }
 export struct PoseVista { nombre: string, nota: string, imagen: image, propia: bool }
+// Sin `id` es el título de un apartado.
+export struct SonidoVista { id: string, nombre: string }
 export struct Leido { vale: bool, color: color }
 
 // Un widget en la página de inicio.
@@ -68,7 +69,7 @@ export component Principal inherits Window {
     default-font-family: "Segoe UI Variable Text";
     default-font-size: 13.5px;
     width: 400px;
-    height: root.pagina == "inicio" ? 556px : root.pagina == "widget" ? 602px : 664px;
+    height: root.pagina != "widget" ? 664px : root.pagina-otro == "clima" ? 652px : root.pagina-otro == "musica" ? 702px : 602px;
 
     // inicio, reloj, mascota, widget, grupos, grupo
     in-out property <string> pagina: "inicio";
@@ -103,17 +104,40 @@ export component Principal inherits Window {
 
     // Reloj y widgets con el mismo color
     in property <bool> detalle-comun: true;
+    // El color de énfasis de Windows y si el de todos lo sigue
+    in property <bool> hay-windows;
+    in property <bool> sigue-windows;
+    in property <color> color-windows;
+    in property <color> logo-windows;
     in property <[OtroVista]> otros;
     in property <string> otro-nombre;
     in property <[EstiloVista]> otro-estilos;
     in property <int> otro-estilo;
     in property <bool> otro-visible;
     in property <bool> otro-compacto;
+    in property <bool> otro-caratula;
+    in property <bool> otro-pausa;
     in property <color> otro-detalle;
     in property <[PoseVista]> poses;
     // Destino del selector de color: vacío si está cerrado
     in-out property <string> eligiendo;
-    property <string> pagina-otro: root.otro-nombre == "Pendientes" ? "pendientes" : root.otro-nombre == "Puertos" ? "puertos" : "equipo";
+    in property <string> pagina-otro;
+    in property <string> ciudad;
+    in property <bool> animaciones;
+    in property <bool> funciones;
+    in property <int> lado;
+    in property <bool> pila;
+    in property <[SonidoVista]> sonidos;
+    // 0 es el de la alarma y 1, el del temporizador
+    in-out property <int> sonido-de;
+    in property <[string]> sonidos-elegidos: ["", ""];
+    in property <string> sonidos-nota;
+    in property <string> oyendo;
+    in property <int> volumen;
+    in property <int> posponer;
+    callback elegir-sonido(string);
+    callback oir(string);
+    in property <int> movimiento;
     callback pintar(string, color);
     pure callback codigo(color) -> string;
     pure callback leer-color(string) -> Leido;
@@ -180,11 +204,11 @@ export component Principal inherits Window {
                     x: 60px; width: 28px; height: 28px; border-radius: 6px;
                     background: self.encima ? #ffffff1f : transparent;
                     etiqueta: "Volver";
-                    pulsado => { root.ir(root.pagina == "grupo" ? "grupos" : root.pagina == "mascota" ? "reloj" : "inicio"); }
+                    pulsado => { root.ir(root.pagina == "grupo" ? "grupos" : root.pagina == "mascota" || root.pagina == "sonidos" ? "reloj" : "inicio"); }
                     Trazo { width: 5px; height: 10px; commands: "M5 0L0 5L5 10"; stroke: Tema.tinta; }
                 }
                 Texto {
-                    text: root.pagina == "inicio" ? "Vitral" : root.pagina == "reloj" ? "Reloj" : root.pagina == "mascota" ? (root.mascota == "claude" ? "Claude" : root.mascota) : root.pagina == "widget" ? root.otro-nombre : root.pagina == "grupos" ? "Grupos de carpetas" : root.grupo-nombre;
+                    text: root.pagina == "inicio" ? "Vitral" : root.pagina == "reloj" ? "Reloj" : root.pagina == "sonidos" ? "Sonidos" : root.pagina == "mascota" ? (root.mascota == "claude" ? "Claude" : root.mascota) : root.pagina == "widget" ? root.otro-nombre : root.pagina == "grupos" ? "Grupos de carpetas" : root.grupo-nombre;
                     font-weight: 600;
                     x: 90px; width: parent.width - 180px; height: 100%;
                     horizontal-alignment: center;
@@ -195,28 +219,36 @@ export component Principal inherits Window {
             if root.pagina == "inicio": VerticalLayout {
                 padding: 14px; padding-top: 0px;
                 spacing: 8px;
-                alignment: start;
-                Tarjeta {
-                    imagen: root.muestra; mascota: root.muestra-mascota; sitio: root.sitio; forma: root.forma; nombre: "Reloj";
-                    nota: root.estilos.length > root.estilo ? "Estilo " + root.estilos[root.estilo].nombre : "";
-                    visible-ahora: root.visible-reloj;
-                    abrir => { root.ir("reloj"); }
-                    alternar => { root.cambiar("visible", root.visible-reloj ? "0" : "1"); }
-                }
-                Tarjeta {
-                    imagen: root.grupo-estilos.length > 0 ? root.grupo-estilos[0].imagen : @image-url("");
-                    nombre: "Grupos de carpetas"; con-interruptor: false;
-                    nota: root.grupos.length == 0 ? "Ninguno todavía" : root.grupos.length == 1 ? "1 grupo" : root.grupos.length + " grupos";
-                    abrir => { root.ir("grupos"); }
-                }
-                for o in root.otros: Tarjeta {
-                    imagen: o.imagen; nombre: o.nombre; nota: o.nota; visible-ahora: o.visible;
-                    abrir => { root.ir(o.pagina); }
-                    alternar => { root.cambiar-otro(o.pagina, "visible", o.visible ? "0" : "1"); }
+                Desliza {
+                    vertical-stretch: 1;
+                    alto: tarjetas.preferred-height;
+                    tarjetas := VerticalLayout {
+                        spacing: 8px; alignment: start;
+                        Tarjeta {
+                            imagen: root.muestra; mascota: root.muestra-mascota; sitio: root.sitio; forma: root.forma; nombre: "Reloj";
+                            nota: root.estilos.length > root.estilo ? "Estilo " + root.estilos[root.estilo].nombre : "";
+                            visible-ahora: root.visible-reloj;
+                            abrir => { root.ir("reloj"); }
+                            alternar => { root.cambiar("visible", root.visible-reloj ? "0" : "1"); }
+                        }
+                        Tarjeta {
+                            imagen: root.grupo-estilos.length > 0 ? root.grupo-estilos[0].imagen : @image-url("");
+                            nombre: "Grupos de carpetas"; con-interruptor: false;
+                            nota: root.grupos.length == 0 ? "Ninguno todavía" : root.grupos.length == 1 ? "1 grupo" : root.grupos.length + " grupos";
+                            abrir => { root.ir("grupos"); }
+                        }
+                        for o in root.otros: Tarjeta {
+                            imagen: o.imagen; nombre: o.nombre; nota: o.nota; visible-ahora: o.visible;
+                            abrir => { root.ir(o.pagina); }
+                            alternar => { root.cambiar-otro(o.pagina, "visible", o.visible ? "0" : "1"); }
+                        }
+                    }
                 }
                 VerticalLayout {
                 Colores {
                     titulo: "Color de todos"; lista: root.colores; elegido: root.detalle; hay: root.detalle-comun;
+                    windows: root.hay-windows; sigue: root.sigue-windows; suyo: root.color-windows; logo: root.logo-windows;
+                    seguir => { root.eligiendo = ""; root.pintar("windows", root.color-windows); }
                     pintar(c) => { root.eligiendo = ""; root.pintar("todos", c); }
                     elegir => { root.elegir-color("todos", root.detalle); }
                 }
@@ -224,13 +256,23 @@ export component Principal inherits Window {
                     titulo: "Iniciar con Windows";
                     Interruptor { etiqueta: "Iniciar con Windows"; marcado: root.arranque; pulsado => { root.cambiar("arranque", root.arranque ? "0" : "1"); } }
                 }
+                Fila {
+                    height: 46px;
+                    titulo: "Animaciones"; nota: "Al abrir y cerrar grupos y widgets";
+                    Interruptor { etiqueta: "Animaciones"; marcado: root.animaciones; pulsado => { root.cambiar("animaciones", root.animaciones ? "0" : "1"); } }
+                }
+                if root.animaciones: Fila {
+                    titulo: "Movimiento";
+                    Segmentos { lista: ["Rebote", "Suave", "Fundido"]; ancho: 64px; elegido: root.movimiento; elegir(i) => { root.cambiar("movimiento", i); } }
+                }
                 }
                 if root.mensaje != "": Texto { text: root.mensaje; color: Tema.tenue; wrap: word-wrap; }
             }
 
+            // La muestra y los estilos se quedan a la vista: así se ve lo que hace cada opción
             if root.pagina == "reloj": VerticalLayout {
-                padding: 14px; padding-top: 0px;
-                alignment: start;
+                VerticalLayout {
+                padding-left: 14px; padding-right: 14px;
                 Rectangle {
                     height: 160px; border-radius: 11px; background: Tema.negro; clip: true;
                     lienzo := Rectangle {
@@ -254,6 +296,13 @@ export component Principal inherits Window {
                     }
                 }
                 Rectangle { height: 4px; }
+                }
+                Desliza {
+                vertical-stretch: 1;
+                alto: del-reloj.preferred-height;
+                del-reloj := VerticalLayout {
+                padding-left: 14px; padding-right: 14px;
+                alignment: start;
                 Colores {
                     titulo: "Color de detalle"; lista: root.colores; elegido: root.detalle;
                     pintar(c) => { root.eligiendo = ""; root.pintar("reloj", c); }
@@ -261,61 +310,21 @@ export component Principal inherits Window {
                 }
                 Fila {
                     titulo: "Tamaño";
-                    barra := Rectangle {
-                        width: 176px; height: 22px;
-                        property <float> parte: (root.tamano - 60) / 70;
-                        accessible-role: slider;
-                        accessible-label: "Tamaño";
-                        accessible-value: root.tamano;
-                        accessible-value-minimum: 60;
-                        accessible-value-maximum: 130;
-                        accessible-value-step: 5;
-                        accessible-action-increment => { root.cambiar("tamano", min(130, root.tamano + 5)); }
-                        accessible-action-decrement => { root.cambiar("tamano", max(60, root.tamano - 5)); }
-                        fs := FocusScope {
-                            key-pressed(e) => {
-                                if (e.text == Key.RightArrow || e.text == Key.UpArrow) { root.cambiar("tamano", min(130, root.tamano + 5)); return accept; }
-                                if (e.text == Key.LeftArrow || e.text == Key.DownArrow) { root.cambiar("tamano", max(60, root.tamano - 5)); return accept; }
-                                reject
-                            }
-                        }
-                        Rectangle { height: 4px; border-radius: 2px; background: #5a595e; }
-                        Rectangle { x: 0; height: 4px; border-radius: 2px; width: parent.width * parent.parte; background: Tema.acento; }
-                        Rectangle {
-                            x: (parent.width - 14px) * parent.parte; width: 14px; height: 14px; border-radius: 7px;
-                            background: fs.has-focus ? white : Tema.acento;
-                        }
-                        ta := TouchArea {
-                            function poner() {
-                                root.cambiar("tamano", round(60 + 70 * max(0, min(1, (self.mouse-x - 7px) / (barra.width - 14px)))));
-                            }
-                            moved => { if (self.pressed) { self.poner(); } }
-                            pointer-event(e) => { if (e.kind == PointerEventKind.down) { self.poner(); } }
-                        }
-                    }
+                    Barra { etiqueta: "Tamaño"; valor: root.tamano; minimo: 60; maximo: 130; paso: 5; cambiar(v) => { root.cambiar("tamano", v); } }
                 }
                 Fila {
                     titulo: "Formato";
-                    Rectangle {
-                        width: 104px; height: 28px; border-radius: 7px; background: #ffffff14;
-                        for t[i] in ["12 h", "24 h"]: Pulsable {
-                            x: 2px + i * 50px; y: 2px; width: 50px; height: 24px; border-radius: 5.5px;
-                            background: (i == 1) == root.h24 ? #6b6a70 : transparent;
-                            etiqueta: t; marcable: true; marcado: (i == 1) == root.h24;
-                            pulsado => { root.cambiar("h24", i); }
-                            Texto { text: t; width: 100%; height: 100%; horizontal-alignment: center; }
-                        }
-                    }
+                    Segmentos { lista: ["12 h", "24 h"]; elegido: root.h24 ? 1 : 0; elegir(i) => { root.cambiar("h24", i); } }
                 }
                 Fila {
                     titulo: "Mascota";
                     Interruptor { etiqueta: "Mostrar mascota"; marcado: root.mascota-visible; pulsado => { root.cambiar("mascota-visible", root.mascota-visible ? "0" : "1"); } }
                 }
-                if root.mascota-visible: ScrollView {
-                    height: 72px;
-                    content-width: max(self.width, (root.mascotas.length + 1) * 74px);
-                    content-height: 72px;
-                    HorizontalLayout {
+                if root.mascota-visible: Desliza {
+                    height: 76px; tumbado: true; margen: 1px;
+                    ancho: lista-mascotas.preferred-width;
+                    lista-mascotas := HorizontalLayout {
+                        height: 66px; y: 0px;
                         spacing: 6px; alignment: start;
                         for m in root.mascotas: Miniatura {
                             width: 68px; imagen: m.imagen; nombre: m.nombre; marcado: m.id == root.mascota;
@@ -340,14 +349,99 @@ export component Principal inherits Window {
                     Interruptor { etiqueta: "Mostrar fecha"; marcado: root.fecha; pulsado => { root.cambiar("fecha", root.fecha ? "0" : "1"); } }
                 }
                 Fila {
+                    height: 46px;
+                    titulo: "Alarma, temporizador y cronómetro"; nota: "Salen al tocar el reloj";
+                    Interruptor { etiqueta: "Alarma, temporizador y cronómetro"; marcado: root.funciones; pulsado => { root.cambiar("funciones", root.funciones ? "0" : "1"); } }
+                }
+                if root.funciones: Fila {
+                    titulo: "Dónde salen";
+                    Segmentos { lista: ["Arriba", "Abajo", "Izquierda", "Derecha", "Libre"]; ancho: 0px; elegido: root.lado; elegir(i) => { root.cambiar("lado", i); } }
+                }
+                if root.funciones && root.lado == 4: Fila {
+                    height: 46px;
+                    titulo: "Forma"; nota: "Arrastra los iconos a donde quieras";
+                    Segmentos { lista: ["Fila", "Pila"]; elegido: root.pila ? 1 : 0; elegir(i) => { root.cambiar("pila", i); } }
+                }
+                if root.funciones: Fila {
+                    height: 46px;
+                    titulo: "Sonidos"; nota: root.sonidos-nota;
+                    Boton { texto: "Elegir"; etiqueta: "Elegir los sonidos"; pulsado => { root.ir("sonidos"); } }
+                }
+                Fila {
                     titulo: "Bloquear posición"; nota: "Los clics atraviesan el reloj";
                     Interruptor { etiqueta: "Bloquear posición"; marcado: root.bloqueado; pulsado => { root.cambiar("bloqueado", root.bloqueado ? "0" : "1"); } }
+                }
+                }
+                }
+                Rectangle { height: 1px; background: Tema.linea; }
+                HorizontalLayout {
+                    padding: 14px; padding-top: 10px;
+                    alignment: space-between;
+                    Boton { texto: "Volver a su sitio"; pulsado => { root.cambiar("sitio", ""); } }
+                    Boton { texto: "Listo"; pulsado => { root.cerrar(); } }
+                }
+            }
+
+            if root.pagina == "sonidos": VerticalLayout {
+                padding: 14px; padding-top: 0px;
+                Fila {
+                    primera: true;
+                    titulo: "Sonido de";
+                    Segmentos { lista: ["Alarma", "Temporizador"]; ancho: 96px; elegido: root.sonido-de; elegir(i) => { root.sonido-de = i; } }
+                }
+                Rectangle {
+                    vertical-stretch: 1; border-radius: 9px; background: Tema.tarjeta; clip: true;
+                    Desliza {
+                        width: 100%; height: 100%;
+                        alto: lista-sonidos.preferred-height;
+                        lista-sonidos := VerticalLayout {
+                            alignment: start; padding: 5px; padding-right: 14px;
+                            for x in root.sonidos: Rectangle {
+                                property <bool> elegido: x.id != "" && x.id == root.sonidos-elegidos[root.sonido-de];
+                                height: x.id == "" ? 28px : 32px;
+                                if x.id == "": Texto { x: 9px; y: 6px; height: 20px; text: x.nombre; font-size: 12px; color: Tema.tenue; }
+                                if x.id != "": Pulsable {
+                                    x: 0; width: x.id == "no" ? parent.width : parent.width - 36px; height: 100%; border-radius: 7px;
+                                    background: self.encima ? #ffffff14 : transparent;
+                                    etiqueta: x.nombre; marcable: true; marcado: elegido;
+                                    pulsado => { root.elegir-sonido(x.id); }
+                                    HorizontalLayout {
+                                        padding-left: 9px; padding-right: 9px; spacing: 8px; alignment: start;
+                                        Texto { text: x.nombre; color: elegido ? Tema.acento : Tema.tinta; overflow: elide; max-width: 270px; }
+                                        if elegido: VerticalLayout {
+                                            alignment: center;
+                                            Trazo { width: 9px; height: 7px; commands: "M0 4L3.500 7L9 0"; stroke: Tema.acento; }
+                                        }
+                                    }
+                                }
+                                if x.id != "" && x.id != "no": Pulsable {
+                                    x: parent.width - 32px; width: 32px; height: 100%; border-radius: 7px;
+                                    background: self.encima ? #ffffff1f : transparent;
+                                    etiqueta: x.id == "propio" ? "Cambiar el archivo" : (root.oyendo == x.id ? "Parar " : "Escuchar ") + x.nombre;
+                                    pulsado => { root.oir(x.id); }
+                                    if x.id == "propio": Trazo { width: 9px; height: 9px; commands: "M5 0V10M0 5H10"; stroke: Tema.tenue; }
+                                    if x.id != "propio" && root.oyendo != x.id: Path { width: 8px; height: 10px; commands: "M0 0L8 5L0 10Z"; fill: Tema.tenue; }
+                                    if x.id != "propio" && root.oyendo == x.id: Rectangle { width: 9px; height: 9px; border-radius: 2px; background: Tema.acento; }
+                                }
+                            }
+                        }
+                    }
+                }
+                if root.mensaje != "": Texto { text: root.mensaje; color: Tema.tenue; font-size: 12px; wrap: word-wrap; }
+                Rectangle { height: 8px; }
+                Fila {
+                    titulo: "Volumen";
+                    Barra { etiqueta: "Volumen"; valor: root.volumen; minimo: 0; maximo: 100; paso: 5; cambiar(v) => { root.cambiar("volumen", v); } }
+                }
+                Fila {
+                    titulo: "Posponer";
+                    Segmentos { lista: ["5 min", "10 min", "15 min"]; ancho: 60px; elegido: root.posponer == 5 ? 0 : root.posponer == 10 ? 1 : root.posponer == 15 ? 2 : -1; elegir(i) => { root.cambiar("posponer", 5 + 5 * i); } }
                 }
                 Rectangle { height: 6px; }
                 HorizontalLayout {
                     alignment: space-between;
-                    Boton { texto: "Volver a su sitio"; pulsado => { root.cambiar("sitio", ""); } }
-                    Boton { texto: "Listo"; pulsado => { root.cerrar(); } }
+                    Boton { texto: "Probar la alarma"; pulsado => { root.cambiar("probar", ""); } }
+                    Boton { texto: "Listo"; pulsado => { root.ir("reloj"); } }
                 }
             }
 
@@ -373,27 +467,27 @@ export component Principal inherits Window {
                         }
                     }
                 }
-                for fila in 2: HorizontalLayout {
+                for fila in 3: HorizontalLayout {
                     spacing: 8px;
                     for col in 3: Rectangle {
                         property <int> i: 1 + fila * 3 + col;
                         property <PoseVista> p: root.poses[self.i];
                         horizontal-stretch: 1; min-width: 0px; preferred-width: 0px;
-                        height: 138px;
-                        Pulsable {
+                        height: 112px;
+                        if i < root.poses.length: Pulsable {
                             width: 100%; height: 100%; border-radius: 9px;
                             background: self.encima && root.mascota != "claude" ? #ffffff1a : Tema.tarjeta;
                             etiqueta: root.mascota == "claude" ? p.nombre : "Cambiar el dibujo de " + p.nombre;
                             pulsado => { if (root.mascota != "claude") { root.poner-dibujo(i); } }
                             Rectangle {
-                                x: 6px; y: 6px; width: parent.width - 12px; height: 84px; border-radius: 7px; background: Tema.negro;
+                                x: 6px; y: 6px; width: parent.width - 12px; height: 62px; border-radius: 7px; background: Tema.negro;
                                 Image {
                                     x: 5px; y: 5px; width: parent.width - 10px; height: parent.height - 10px; image-fit: contain; source: p.imagen;
                                     opacity: p.propia || root.mascota == "claude" ? 1 : 0.35;
                                 }
                             }
-                            Texto { x: 0; y: 94px; width: 100%; height: 18px; text: p.nombre; horizontal-alignment: center; }
-                            Texto { x: 0; y: 112px; width: 100%; height: 16px; text: p.nota; font-size: 11px; color: Tema.tenue; horizontal-alignment: center; }
+                            Texto { x: 0; y: 70px; width: 100%; height: 18px; text: p.nombre; horizontal-alignment: center; }
+                            Texto { x: 0; y: 88px; width: 100%; height: 16px; text: p.nota; font-size: 11px; color: Tema.tenue; horizontal-alignment: center; }
                         }
                         if p.propia: Pulsable {
                             x: parent.width - 26px; y: 9px; width: 18px; height: 18px; border-radius: 9px; background: #55545a;
@@ -445,8 +539,23 @@ export component Principal inherits Window {
                 }
                 Fila {
                     height: 50px;
-                    titulo: "Modo compacto"; nota: "Un círculo con su número. Se abre al tocarlo.";
+                    titulo: "Modo compacto"; nota: "Solo lo esencial, en pequeño. Se despliega al tocarlo.";
                     Interruptor { etiqueta: "Modo compacto"; marcado: root.otro-compacto; pulsado => { root.cambiar-otro(root.pagina-otro, "compacto", root.otro-compacto ? "0" : "1"); } }
+                }
+                if root.pagina-otro == "musica": Fila {
+                    height: 50px;
+                    titulo: "Carátula en el círculo"; nota: "En modo compacto, en lugar del icono";
+                    Interruptor { etiqueta: "Carátula en el círculo"; marcado: root.otro-caratula; pulsado => { root.cambiar-otro(root.pagina-otro, "caratula", root.otro-caratula ? "0" : "1"); } }
+                }
+                if root.pagina-otro == "musica": Fila {
+                    height: 50px;
+                    titulo: "Pausar desde el círculo"; nota: "Tocando el botón pequeño, sin abrirlo";
+                    Interruptor { etiqueta: "Pausar desde el círculo"; marcado: root.otro-pausa; pulsado => { root.cambiar-otro(root.pagina-otro, "pausa", root.otro-pausa ? "0" : "1"); } }
+                }
+                if root.pagina-otro == "clima": Fila {
+                    height: 50px;
+                    titulo: "Ciudad"; nota: "Es lo único que se envía a internet";
+                    Campo { width: 150px; valor: root.ciudad; etiqueta: "Ciudad"; largo: 40; cambiado(t) => { root.cambiar("ciudad", t); } }
                 }
                 if root.mensaje != "": Texto { text: root.mensaje; color: Tema.tenue; font-size: 12px; wrap: word-wrap; }
                 Rectangle { height: 12px; }
@@ -464,10 +573,10 @@ export component Principal inherits Window {
                     text: "Varias carpetas del escritorio en un solo sitio. No se mueven: su ruta sigue siendo la misma.";
                     color: Tema.tenue; wrap: word-wrap;
                 }
-                ScrollView {
+                Desliza {
                     vertical-stretch: 1;
-                    content-width: self.width;
-                    VerticalLayout {
+                    alto: lista-grupos.preferred-height;
+                    lista-grupos := VerticalLayout {
                         spacing: 8px; alignment: start;
                         for g in root.grupos: Pulsable {
                             height: 78px; border-radius: 11px;
@@ -507,10 +616,10 @@ export component Principal inherits Window {
                     }
                 }
                 Texto { text: "Carpetas de tu escritorio"; font-weight: 600; }
-                ScrollView {
+                Desliza {
                     vertical-stretch: 1;
-                    content-width: self.width;
-                    VerticalLayout {
+                    alto: lista-carpetas.preferred-height;
+                    lista-carpetas := VerticalLayout {
                         alignment: start;
                         for c in root.carpetas: Pulsable {
                             height: 32px; border-radius: 6px;

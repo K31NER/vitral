@@ -1,5 +1,6 @@
-//! Pendientes, Puertos y Equipo: qué guardan y qué enseñan.
+//! Qué guardan y qué enseñan los widgets.
 use crate::ajustes::{candado, guardar_toml, leer_toml};
+use crate::{Clima, Fecha, Fechas};
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path, path::PathBuf};
 
@@ -11,12 +12,21 @@ pub enum Cual {
     Pendientes,
     Puertos,
     Equipo,
+    Calendario,
+    Musica,
+    Clima,
+    Cuenta,
 }
 
 impl Cual {
-    pub const TODOS: [Cual; 3] = [Cual::Pendientes, Cual::Puertos, Cual::Equipo];
+    pub const TODOS: [Cual; 7] =
+        [Cual::Pendientes, Cual::Puertos, Cual::Equipo, Cual::Calendario, Cual::Musica, Cual::Clima, Cual::Cuenta];
+    /// Para los archivos y las órdenes entre programas.
+    pub fn clave(self) -> &'static str {
+        ["pendientes", "puertos", "equipo", "calendario", "musica", "clima", "cuenta"][self as usize]
+    }
     pub fn nombre(self) -> &'static str {
-        ["Pendientes", "Puertos", "Equipo"][self as usize]
+        ["Pendientes", "Puertos", "Equipo", "Calendario", "Música", "Clima", "Cuenta atrás"][self as usize]
     }
     /// Nombre y descripción de cada estilo.
     pub fn estilos(self) -> [(&'static str, &'static str); 4] {
@@ -39,6 +49,30 @@ impl Cual {
                 ("Píxel", "La cuadrícula del reloj Píxel."),
                 ("Línea", "Una sola línea, para un borde."),
             ],
+            Cual::Calendario => [
+                ("Mes", "El mes completo, con flechas."),
+                ("Semana", "Los siete días de esta semana."),
+                ("Hoja", "El día en grande, de taco."),
+                ("Cápsula", "La fecha de hoy. Se abre el mes."),
+            ],
+            Cual::Musica => [
+                ("Ficha", "Carátula, título y botones."),
+                ("Portada", "La carátula en grande."),
+                ("Vinilo", "La carátula en un disco."),
+                ("Cápsula", "Solo el título. Se abre con un clic."),
+            ],
+            Cual::Clima => [
+                ("Hoy", "Ahora y los próximos días."),
+                ("Cielo", "El fondo cambia con el tiempo."),
+                ("Horas", "Cómo sube y baja en las próximas."),
+                ("Cápsula", "La temperatura. Se abren los días."),
+            ],
+            Cual::Cuenta => [
+                ("Días", "La más cercana y las demás."),
+                ("Anillo", "Se cierra durante el último mes."),
+                ("Píxel", "Los números del reloj Píxel."),
+                ("Cápsula", "La más cercana. Se abren todas."),
+            ],
         }
     }
 }
@@ -52,12 +86,26 @@ pub struct AjusteWidget {
     /// 0xRRGGBB
     pub detalle: u32,
     pub compacto: bool,
+    /// En compacto, enseñar la carátula en vez del icono. Solo lo usa Música.
+    #[serde(skip_serializing_if = "Clone::clone")]
+    pub caratula: bool,
+    /// En compacto, que el botón pequeño pause y reanude. Solo lo usa Música.
+    #[serde(skip_serializing_if = "Clone::clone")]
+    pub pausa: bool,
     pub posicion: Option<(f32, f32)>,
 }
 
 impl Default for AjusteWidget {
     fn default() -> Self {
-        AjusteWidget { visible: false, estilo: 0, detalle: NARANJA, compacto: false, posicion: None }
+        AjusteWidget {
+            visible: false,
+            estilo: 0,
+            detalle: NARANJA,
+            compacto: false,
+            caratula: true,
+            pausa: true,
+            posicion: None,
+        }
     }
 }
 
@@ -67,6 +115,10 @@ pub struct Widgets {
     pendientes: AjusteWidget,
     puertos: AjusteWidget,
     equipo: AjusteWidget,
+    calendario: AjusteWidget,
+    musica: AjusteWidget,
+    clima: AjusteWidget,
+    cuenta: AjusteWidget,
 }
 
 impl Widgets {
@@ -92,6 +144,10 @@ impl Widgets {
             Cual::Pendientes => &self.pendientes,
             Cual::Puertos => &self.puertos,
             Cual::Equipo => &self.equipo,
+            Cual::Calendario => &self.calendario,
+            Cual::Musica => &self.musica,
+            Cual::Clima => &self.clima,
+            Cual::Cuenta => &self.cuenta,
         }
     }
     pub fn de_mut(&mut self, c: Cual) -> &mut AjusteWidget {
@@ -99,6 +155,10 @@ impl Widgets {
             Cual::Pendientes => &mut self.pendientes,
             Cual::Puertos => &mut self.puertos,
             Cual::Equipo => &mut self.equipo,
+            Cual::Calendario => &mut self.calendario,
+            Cual::Musica => &mut self.musica,
+            Cual::Clima => &mut self.clima,
+            Cual::Cuenta => &mut self.cuenta,
         }
     }
 }
@@ -177,19 +237,40 @@ impl Equipo {
     }
 }
 
+/// Lo que suena; sin título no suena nada.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct Musica {
+    pub titulo: String,
+    pub artista: String,
+    pub suena: bool,
+    /// Si la imagen 0 de la ventana es su carátula.
+    pub caratula: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Datos {
     pub tareas: Vec<Tarea>,
     pub puertos: Vec<Puerto>,
     pub equipo: Equipo,
+    pub hoy: Fecha,
+    /// Meses de más o de menos que enseña el calendario.
+    pub mes: i32,
+    pub fechas: Fechas,
+    pub musica: Musica,
+    /// El ratón está sobre el botón de pausa del círculo.
+    pub sobre_pausa: bool,
+    pub ciudad: String,
+    pub clima: Option<Clima>,
 }
 
-/// Lo que va en el círculo compacto; nada si no hay nada que contar.
+/// El número del círculo compacto; nada si no hay nada que contar.
 pub fn insignia(c: Cual, d: &Datos) -> Option<String> {
     let n = match c {
         Cual::Pendientes => d.tareas.iter().filter(|t| !t.hecha).count(),
         Cual::Puertos => d.puertos.len(),
         Cual::Equipo => return d.equipo.medidas().first().map(|m| format!("{}%", m.1)),
+        // Estos no llevan número encima
+        _ => 0,
     };
     match n {
         0 => None,

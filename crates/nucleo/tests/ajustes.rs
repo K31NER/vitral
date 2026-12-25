@@ -98,3 +98,14 @@ fn dos_a_la_vez_no_se_pisan() {
     hilos.into_iter().for_each(|h| h.join().unwrap());
     assert_eq!(vitral_nucleo::Grupos::leer(&d).unwrap().0.grupos.len(), 60);
 }
+
+#[test]
+fn color_de_windows() {
+    // Windows lo guarda como 0xAABBGGRR
+    assert_eq!(vitral_nucleo::acento(0xffd47800), 0x0078d4);
+    assert_eq!(vitral_nucleo::acento(0x000000ff), 0xff0000);
+    let d = carpeta("windows");
+    assert!(!Ajustes::default().color_windows);
+    Ajustes::cambiar(&d, |a| a.color_windows = true).unwrap();
+    assert!(Ajustes::leer(&d).unwrap().0.color_windows);
+}
