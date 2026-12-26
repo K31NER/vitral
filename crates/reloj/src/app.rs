@@ -990,7 +990,8 @@ fn ajustar(v: HWND, recolocar: bool) {
     });
     match destino {
         Some((p, guardar)) => {
-            if encima.flatten().is_some() {
+            let encima = encima.flatten().is_some();
+            if encima {
                 con(|a| a.desplegar_en_casa(v));
             } else {
                 colocar_en(v, p, guardar);
@@ -1005,6 +1006,10 @@ fn ajustar(v: HWND, recolocar: bool) {
                     0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
                 );
+            }
+            // Los iconos pueden ir sobre el reloj: debajo se quedarían sin clics
+            if !encima {
+                funciones::ensenar();
             }
         }
         None => {

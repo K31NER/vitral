@@ -160,7 +160,8 @@ pub fn poner_capsula() {
     programar();
 }
 
-fn ensenar() {
+/// La cápsula, por encima de los demás.
+pub fn ensenar() {
     if let Some(v) = capsula() {
         let como = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
         let _ = unsafe { SetWindowPos(v, Some(HWND_TOP), 0, 0, 0, 0, como) };

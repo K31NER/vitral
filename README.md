@@ -115,7 +115,7 @@ You need Rust, Python and [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 or
 cargo build --release --workspace
 python instalador\licencias.py target\LICENCIAS-DE-TERCEROS.txt
 ISCC.exe instalador\vitral.iss
-.\target\Vitral-0.3.0-instalador.exe
+.\target\Vitral-0.3.1-instalador.exe
 ```
 
 ## How to use it
