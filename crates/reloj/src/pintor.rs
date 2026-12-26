@@ -557,7 +557,7 @@ impl Pintor {
     }
 }
 
-/// Caja de una mascota propia, en las mismas unidades que Claude y con los pies en (0, 0).
+/// Caja de una mascota propia, en las mismas unidades que Cuco y con los pies en (0, 0).
 pub const CAJA_MASCOTA: Rect = Rect::new(-9.0, -14.0, 18.0, 14.0);
 
 /// Lo más lejos que llega cualquier dibujo de la mascota desde sus pies.
@@ -607,11 +607,11 @@ mod pruebas {
             let sola = Escena { mascota: None, ..e.clone() };
             p.pintar(&l, &sola, k, 0xe07a55, Mascota::Trazos(&[]), &[]).unwrap();
             let base = l.copia();
-            let a = [Actividad::Duerme, Actividad::Cafe, Actividad::Trabaja, Actividad::Come, Actividad::Musica][i];
+            let pose = [Pose::Duerme, Pose::Cafe, Pose::Trabaja, Pose::Camina, Pose::Musica][i];
             for (paso, dx) in [(true, -31.4), (false, 12.7), (true, 0.0)] {
                 let sitio = SitioMascota { x: fin.x + dx, giro: fin.giro + dx, ..fin };
                 let e = Escena { mascota: Some(sitio), ..e.clone() };
-                let t = claude(a, paso);
+                let t = cuco(pose, paso);
                 p.pintar(&l, &e, k, 0xe07a55, Mascota::Trazos(&t), &[]).unwrap();
                 let entero = l.copia();
                 p.pintar_mascota(&mut l, &base, &e, k, 0xe07a55, Mascota::Trazos(&t)).unwrap();

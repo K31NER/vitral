@@ -58,7 +58,7 @@ impl Default for Ajustes {
             visible: true,
             fecha: true,
             mascota_visible: true,
-            mascota: "claude".into(),
+            mascota: crate::CUCO.into(),
             bloqueado: false,
             animaciones: true,
             movimiento: Movimiento::Rebote,

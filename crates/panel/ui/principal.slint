@@ -208,7 +208,7 @@ export component Principal inherits Window {
                     Trazo { width: 5px; height: 10px; commands: "M5 0L0 5L5 10"; stroke: Tema.tinta; }
                 }
                 Texto {
-                    text: root.pagina == "inicio" ? "Vitral" : root.pagina == "reloj" ? "Reloj" : root.pagina == "sonidos" ? "Sonidos" : root.pagina == "mascota" ? (root.mascota == "claude" ? "Claude" : root.mascota) : root.pagina == "widget" ? root.otro-nombre : root.pagina == "grupos" ? "Grupos de carpetas" : root.grupo-nombre;
+                    text: root.pagina == "inicio" ? "Vitral" : root.pagina == "reloj" ? "Reloj" : root.pagina == "sonidos" ? "Sonidos" : root.pagina == "mascota" ? (root.mascota == "cuco" ? "Cuco" : root.mascota) : root.pagina == "widget" ? root.otro-nombre : root.pagina == "grupos" ? "Grupos de carpetas" : root.grupo-nombre;
                     font-weight: 600;
                     x: 90px; width: parent.width - 180px; height: 100%;
                     horizontal-alignment: center;
@@ -449,14 +449,10 @@ export component Principal inherits Window {
                 padding: 14px; padding-top: 0px;
                 spacing: 10px; alignment: start;
                 Texto {
-                    text: root.mascota == "claude" ? "Estos son sus dibujos según la hora. Claude no se puede cambiar; añade una mascota tuya para elegirlos." : "El dibujo por defecto sale a todas horas. Toca un horario para darle uno propio.";
+                    text: root.mascota == "cuco" ? "Estos son sus dibujos según la hora. Cuco no se puede cambiar; añade una mascota tuya para elegirlos." : "El dibujo por defecto sale a todas horas. Toca un horario para darle uno propio.";
                     color: Tema.tenue; wrap: word-wrap;
                 }
-                if root.mascota == "claude": Texto {
-                    text: "Inspirada en Claude, de Anthropic, titular de sus derechos. Proyecto independiente.";
-                    color: Tema.tenue; font-size: 12px; wrap: word-wrap;
-                }
-                if root.poses.length > 0 && root.mascota != "claude": Rectangle {
+                if root.poses.length > 0 && root.mascota != "cuco": Rectangle {
                     height: 110px; border-radius: 11px; background: Tema.tarjeta;
                     HorizontalLayout {
                         padding: 10px; spacing: 14px;
@@ -480,14 +476,14 @@ export component Principal inherits Window {
                         height: 112px;
                         if i < root.poses.length: Pulsable {
                             width: 100%; height: 100%; border-radius: 9px;
-                            background: self.encima && root.mascota != "claude" ? #ffffff1a : Tema.tarjeta;
-                            etiqueta: root.mascota == "claude" ? p.nombre : "Cambiar el dibujo de " + p.nombre;
-                            pulsado => { if (root.mascota != "claude") { root.poner-dibujo(i); } }
+                            background: self.encima && root.mascota != "cuco" ? #ffffff1a : Tema.tarjeta;
+                            etiqueta: root.mascota == "cuco" ? p.nombre : "Cambiar el dibujo de " + p.nombre;
+                            pulsado => { if (root.mascota != "cuco") { root.poner-dibujo(i); } }
                             Rectangle {
                                 x: 6px; y: 6px; width: parent.width - 12px; height: 62px; border-radius: 7px; background: Tema.negro;
                                 Image {
                                     x: 5px; y: 5px; width: parent.width - 10px; height: parent.height - 10px; image-fit: contain; source: p.imagen;
-                                    opacity: p.propia || root.mascota == "claude" ? 1 : 0.35;
+                                    opacity: p.propia || root.mascota == "cuco" ? 1 : 0.35;
                                 }
                             }
                             Texto { x: 0; y: 70px; width: 100%; height: 18px; text: p.nombre; horizontal-alignment: center; }

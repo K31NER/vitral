@@ -238,7 +238,7 @@ fn la_tarjeta_lleva_mascota_y_dos_botones() {
     let (e, b) = componer_suena("Alarma", "7:00 a. m.", "Posponer 5 min", true, None);
     assert!(e.mascota.is_some() && !b[0].toca(&b[1]));
     assert_eq!(textos(&e), ["Alarma", "7:00 a. m.", "Posponer 5 min", "Parar"]);
-    assert!(claude_alarma().len() > 10);
+    assert!(cuco(Pose::Alarma, false).len() > 10);
     assert_eq!(Pose::Alarma.archivo(), "alarma");
     // Oculta, no sale, y el texto no deja su hueco
     let (sin, c) = componer_suena("Alarma", "7:00 a. m.", "Posponer 5 min", false, None);

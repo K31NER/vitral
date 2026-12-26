@@ -351,12 +351,13 @@ impl Estado {
         let a = &self.ajustes;
         let m = ahora();
         let propia = imagen_mascota(&a.mascota, m.actividad().into(), &self.datos);
-        let claude = claude(m.actividad(), false);
+        let cuco = |p| vitral_nucleo::cuco(p, false);
+        let actual = cuco(m.actividad().into());
         let o = Opciones { h24: a.h24, fecha: a.fecha, mascota: a.mascota_visible };
         let e = componer(a.estilo, &m, &o);
         let c = e.caja;
         ui.set_forma(c.w / c.h);
-        // Una mascota propia va encima, como imagen; Claude es parte del dibujo
+        // Una mascota propia va encima, como imagen; Cuco es parte del dibujo
         let img = propia.filter(|_| a.mascota_visible).and_then(|p| Image::load_from_path(&p).ok());
         if let (Some(i), Some(s)) = (&img, e.mascota) {
             ui.set_muestra_mascota(i.clone());
@@ -371,14 +372,14 @@ impl Estado {
             ui.set_muestra_mascota(Image::default());
         }
         let sin = Escena { mascota: e.mascota.filter(|_| img.is_none()), ..e };
-        ui.set_muestra(svg(a_svg(&sin, a.detalle, &claude)));
+        ui.set_muestra(svg(a_svg(&sin, a.detalle, &actual)));
 
         let vista =
             |id: String, nombre: &str, imagen, propia| Vista { id: id.into(), nombre: nombre.into(), imagen, propia };
         let estilos = Estilo::TODOS
             .iter()
             .map(|e| {
-                let i = svg(a_svg(&componer(*e, &m, &o), a.detalle, &claude));
+                let i = svg(a_svg(&componer(*e, &m, &o), a.detalle, &actual));
                 vista(format!("{e:?}"), e.nombre(), i, false)
             })
             .collect();
@@ -455,15 +456,15 @@ impl Estado {
             mascota: Some(SitioMascota { x: 0.0, y: 0.0, giro: 0.0, escala: 1.0 }),
             caja: Rect::new(-12.0, -15.0, 26.0, 16.0),
         };
-        let mut mascotas = vec![vista("claude".into(), "Claude", svg(a_svg(&sola, 0, &claude)), false)];
+        let mut mascotas = vec![vista(CUCO.into(), "Cuco", svg(a_svg(&sola, 0, &actual)), false)];
         for id in importar::lista(&self.datos) {
             let i = imagen_mascota(&id, m.actividad().into(), &self.datos);
             let i = i.and_then(|p| Image::load_from_path(&p).ok()).unwrap_or_default();
             mascotas.push(vista(id.clone(), &id, i, true));
         }
-        let elegida = if mascotas.iter().any(|v| v.id == a.mascota) { a.mascota.as_str() } else { "claude" };
+        let elegida = if mascotas.iter().any(|v| v.id == a.mascota) { a.mascota.as_str() } else { CUCO };
         ui.set_mascota(elegida.into());
-        let suya = elegida != "claude";
+        let suya = elegida != CUCO;
         let poses = Pose::TODAS
             .into_iter()
             .map(|p| {
@@ -474,9 +475,7 @@ impl Estado {
                         .and_then(|r| Image::load_from_path(&r).ok())
                         .unwrap_or_default()
                 } else {
-                    let (a, paso) = de_claude(p);
-                    let trazos = if p == Pose::Alarma { claude_alarma() } else { vitral_nucleo::claude(a, paso) };
-                    svg(a_svg(&sola, 0, &trazos))
+                    svg(a_svg(&sola, 0, &cuco(p)))
                 };
                 PoseVista { nombre: nombre.into(), nota: nota.into(), imagen, propia: suya && archivo.is_file() }
             })
@@ -521,17 +520,6 @@ fn horario(p: Pose) -> (&'static str, &'static str) {
         Pose::Alarma => ("Alarma", "Cuando suena"),
     }
 }
-fn de_claude(p: Pose) -> (Actividad, bool) {
-    match p {
-        Pose::Duerme => (Actividad::Duerme, false),
-        Pose::Cafe => (Actividad::Cafe, false),
-        Pose::Come => (Actividad::Come, false),
-        Pose::Musica => (Actividad::Musica, false),
-        Pose::Base | Pose::Trabaja | Pose::Alarma => (Actividad::Trabaja, false),
-        Pose::Camina => (ahora().actividad(), true),
-    }
-}
-
 /// `#rrggbb`, con o sin almohadilla.
 fn leer_color(t: &str) -> Option<u32> {
     let t = t.trim().trim_start_matches('#');
@@ -809,7 +797,7 @@ fn conectar(ui: &Principal, estado: &Comun) {
         if importar::quitar(&id, &datos).is_err() {
             ui.set_mensaje("No se ha podido quitar la mascota.".into());
         } else if e.borrow().ajustes.mascota == id.as_str() {
-            e.borrow_mut().cambiar_ajustes(|a| a.mascota = "claude".into());
+            e.borrow_mut().cambiar_ajustes(|a| a.mascota = CUCO.into());
         }
         e.borrow().mostrar(&ui)
     });

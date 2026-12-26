@@ -420,7 +420,7 @@ impl App {
                 self.preparar_mascota(escala * m.escala, pose);
                 if let Some(giro) = alarma {
                     m.giro += giro;
-                    // Con el despertador en alto, Claude es más grande
+                    // Con el despertador en alto, Cuco es más grande
                     m.escala *= if self.mascota.is_none() { 0.7 } else { 1.0 };
                 }
             }
@@ -436,7 +436,7 @@ impl App {
         }
         (self.widgets[i].zonas, self.widgets[i].acciones) = (zonas, acciones);
         let detalle = self.detalle(que);
-        let trazos = if alarma.is_some() { claude_alarma() } else { claude(ahora().actividad(), false) };
+        let trazos = cuco(if alarma.is_some() { Pose::Alarma } else { ahora().actividad().into() }, false);
         let mascota = match &self.mascota {
             Some((_, _, i)) => Mascota::Imagen(i),
             None => Mascota::Trazos(&trazos),
@@ -466,7 +466,7 @@ impl App {
         let patas = ms < PASEO_MS && ((ms / 120.0) as u32).is_multiple_of(2);
         let (caja, escala) = (e.caja, self.widgets[i].escala);
         self.preparar_mascota(escala * m.escala, Pose::Camina);
-        let trazos = claude(ahora().actividad(), patas);
+        let trazos = cuco(Pose::Camina, patas);
         let mascota = match &self.mascota {
             Some((_, _, i)) => Mascota::Imagen(i),
             None => Mascota::Trazos(&trazos),

@@ -13,7 +13,7 @@ fn iniciales_sin_archivo() {
     assert!(roto.is_none());
     assert_eq!((a.estilo, a.detalle, a.tamano), (Estilo::Pixel, 0xe07a55, 100));
     assert!(a.visible && a.fecha && a.mascota_visible && !a.bloqueado && !a.h24);
-    assert_eq!(a.mascota, "claude");
+    assert_eq!(a.mascota, "cuco");
 }
 
 #[test]

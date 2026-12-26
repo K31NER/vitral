@@ -8,7 +8,7 @@ use std::{
     os::windows::ffi::OsStrExt,
     path::{Path, PathBuf},
 };
-use vitral_nucleo::Pose;
+use vitral_nucleo::{CUCO, Pose};
 use windows::{Win32::UI::Shell::*, core::PCWSTR};
 
 const PESO_MAXIMO: u64 = 1024 * 1024;
@@ -85,7 +85,7 @@ pub fn importar(archivos: &[PathBuf], datos: &Path) -> Result<Importada, FaltaBa
     };
     let todas = datos.join("mascotas");
     let (mut id, mut n) = (limpio.clone(), 1);
-    while id.to_lowercase() == "claude" || todas.join(&id).exists() {
+    while id.to_lowercase() == CUCO || todas.join(&id).exists() {
         n += 1;
         id = format!("{limpio} {n}");
     }
@@ -149,7 +149,7 @@ pub fn lista(datos: &Path) -> Vec<String> {
     v
 }
 
-/// Manda un set propio a la papelera. Claude no se puede quitar.
+/// Manda un set propio a la papelera. Cuco no se puede quitar.
 pub fn quitar(id: &str, datos: &Path) -> io::Result<()> {
     let ruta = propio(id, datos)?;
     let origen: Vec<u16> = ruta.as_os_str().encode_wide().chain([0, 0]).collect();
@@ -234,8 +234,8 @@ mod pruebas {
         let (uno, dos) = (importar(&a, &d).unwrap().id, importar(&a, &d).unwrap().id);
         assert_ne!(uno, dos);
         assert_eq!(lista(&d), [uno, dos]);
-        let (a, d) = sitio("claude", &[("Claude.svg", SVG)]);
-        assert_ne!(importar(&a, &d).unwrap().id.to_lowercase(), "claude");
+        let (a, d) = sitio("cuco", &[("Cuco.svg", SVG)]);
+        assert_ne!(importar(&a, &d).unwrap().id.to_lowercase(), CUCO);
     }
 
     #[test]
@@ -276,15 +276,15 @@ mod pruebas {
         assert!(quitar_dibujo(&id, Pose::Base, &d).is_err());
         poner_dibujo(&id, Pose::Base, &a[1], &d).unwrap();
         assert_eq!(color(Pose::Musica), (0, 255));
-        for id in ["claude", "", ".."] {
+        for id in [CUCO, "", ".."] {
             assert!(poner_dibujo(id, Pose::Base, &a[1], &d).is_err());
         }
     }
 
     #[test]
-    fn claude_no_se_quita() {
+    fn cuco_no_se_quita() {
         let (_, d) = sitio("quitar", &[]);
-        for id in ["claude", "", "..", r"..\..\algo"] {
+        for id in [CUCO, "", "..", r"..\..\algo"] {
             assert!(quitar(id, &d).is_err(), "{id}");
         }
     }

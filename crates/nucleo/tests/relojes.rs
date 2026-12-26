@@ -93,7 +93,7 @@ fn todo_cabe_en_la_caja_todo_el_dia() {
                 let mut p: Vec<_> = x.trazos.iter().flat_map(extremos).collect();
                 let s = x.mascota.unwrap();
                 let (sen, cos) = s.giro.to_radians().sin_cos();
-                for (a, b) in [(-7.0, 0.0), (12.5, 0.0), (-7.0, -14.0), (12.5, -14.0)] {
+                for (a, b) in [(-9.5, 0.0), (12.5, 0.0), (-9.5, -14.0), (12.5, -14.0)] {
                     p.push((s.x + (a * cos - b * sen) * s.escala, s.y + (a * sen + b * cos) * s.escala));
                 }
                 for (a, b) in p {
@@ -152,21 +152,20 @@ fn entre_minutos_la_orbita_gira_por_el_lado_corto() {
 }
 
 #[test]
-fn claude_cambia_con_la_actividad_y_el_paso() {
-    use Actividad::*;
-    let v: Vec<_> = [Duerme, Cafe, Trabaja, Come, Musica].map(|a| format!("{:?}", claude(a, false))).into();
-    for i in 0..5 {
+fn cuco_cambia_con_la_pose_y_el_paso() {
+    let v: Vec<_> = Pose::TODAS.map(|p| format!("{:?}", cuco(p, false))).into();
+    for i in 0..v.len() {
         for j in 0..i {
             assert_ne!(v[i], v[j]);
         }
     }
-    assert_ne!(format!("{:?}", claude(Cafe, true)), v[1]);
+    assert_ne!(format!("{:?}", cuco(Pose::Camina, true)), v[Pose::Camina as usize]);
 }
 
 #[test]
 fn svg_completo() {
     let e = componer(Estilo::Pixel, &a_las(10, 19), &TODO);
-    let s = a_svg(&e, 0x8fc7e8, &claude(Actividad::Trabaja, false));
+    let s = a_svg(&e, 0x8fc7e8, &cuco(Pose::Trabaja, false));
     assert!(
         s.starts_with("<svg")
             && s.ends_with("</svg>")

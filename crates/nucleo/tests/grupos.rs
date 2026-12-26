@@ -136,11 +136,13 @@ fn imagen_de_la_mascota() {
     let c = carpeta("masc");
     let m = c.join("mascotas").join("gato");
     fs::create_dir_all(&m).unwrap();
-    assert_eq!(imagen_mascota("gato", Pose::Cafe, &c), None); // sin PNG: se usa Claude
+    assert_eq!(imagen_mascota("gato", Pose::Cafe, &c), None); // sin PNG: se usa Cuco
     fs::write(m.join("base.png"), "x").unwrap();
     assert_eq!(imagen_mascota("gato", Pose::Cafe, &c), Some(m.join("base.png")));
     fs::write(m.join("cafe.png"), "x").unwrap();
     assert_eq!(imagen_mascota("gato", Pose::Cafe, &c), Some(m.join("cafe.png")));
+    assert_eq!(imagen_mascota(CUCO, Pose::Base, &c), None);
+    // Quien tenía la mascota de antes de la 0.3.0 pasa a Cuco, sin perder el resto de ajustes
     assert_eq!(imagen_mascota("claude", Pose::Base, &c), None);
     assert_eq!(imagen_mascota(r"..\mascotas\gato", Pose::Base, &c), None);
 }

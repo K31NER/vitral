@@ -100,7 +100,7 @@ impl Cartel {
                 (self.lienzo, self.x, self.y) = (l, x as i32, y as i32);
             }
         }
-        let trazos = if e.mascota.is_some() { claude_alarma() } else { vec![] };
+        let trazos = if e.mascota.is_some() { cuco(Pose::Alarma, false) } else { vec![] };
         let mascota = self.mascota.as_ref().map_or(Mascota::Trazos(&trazos), Mascota::Imagen);
         let _ = con(|a| {
             if let Some(m) = &mut e.mascota {
