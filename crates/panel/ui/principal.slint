@@ -452,6 +452,10 @@ export component Principal inherits Window {
                     text: root.mascota == "claude" ? "Estos son sus dibujos según la hora. Claude no se puede cambiar; añade una mascota tuya para elegirlos." : "El dibujo por defecto sale a todas horas. Toca un horario para darle uno propio.";
                     color: Tema.tenue; wrap: word-wrap;
                 }
+                if root.mascota == "claude": Texto {
+                    text: "Inspirada en Claude, de Anthropic, titular de sus derechos. Proyecto independiente.";
+                    color: Tema.tenue; font-size: 12px; wrap: word-wrap;
+                }
                 if root.poses.length > 0 && root.mascota != "claude": Rectangle {
                     height: 110px; border-radius: 11px; background: Tema.tarjeta;
                     HorizontalLayout {

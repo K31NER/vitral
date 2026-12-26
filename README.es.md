@@ -39,7 +39,8 @@ nativo, escrito en Rust y dibujado sin navegador: solo se redibuja cuando cambia
   arrastres, y siguen en segundo plano. Puedes elegir un sonido de Windows o un archivo tuyo, y al sonar sale la mascota
   con un despertador.
 - **Mascota con horario**: duerme, toma café, trabaja, come o escucha música según la hora. Puedes usar
-  [la tuya](#mascotas-propias) en SVG.
+  [la tuya](#mascotas-propias) en SVG o desactivarla. La que viene por defecto está inspirada en Claude, de Anthropic
+  ([aviso](#aviso-sobre-la-mascota)).
 - **Grupos de carpetas**: varias carpetas del escritorio en un solo sitio. Un clic abre una ventana pequeña para elegir
   la carpeta. Hay cuatro estilos:
   - **Cuadrícula**, **Pila** y **Cápsula**: ocupan poco y se abren al tocarlas.
@@ -112,7 +113,7 @@ Necesitas Rust, Python e [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 o p
 cargo build --release --workspace
 python instalador\licencias.py target\LICENCIAS-DE-TERCEROS.txt
 ISCC.exe instalador\vitral.iss
-.\target\Vitral-0.2.0-instalador.exe
+.\target\Vitral-0.2.1-instalador.exe
 ```
 
 ## Cómo se usa
@@ -206,6 +207,14 @@ Los datos del clima son de [Open-Meteo](https://open-meteo.com). El panel está 
 
 <a href="https://slint.dev"><img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" width="140" alt="Hecho con Slint"></a>
 
+### Aviso sobre la mascota
+
+La mascota por defecto está inspirada en Claude, de [Anthropic](https://www.anthropic.com). El nombre y los derechos sobre
+Claude y su imagen pertenecen a Anthropic y no están cubiertos por la licencia MIT de Vitral. Vitral es un proyecto
+independiente, sin afiliación ni respaldo de Anthropic.
+
+Puedes desactivarla en el panel con el interruptor **Reloj → Mascota**, o cambiarla por [una tuya](#mascotas-propias).
+
 ## Licencia
 
-[MIT](LICENSE). Las bibliotecas que incluye conservan la suya.
+[MIT](LICENSE). Las bibliotecas que incluye conservan la suya y la mascota por defecto tiene su [propio aviso](#aviso-sobre-la-mascota).

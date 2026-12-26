@@ -41,7 +41,8 @@ The interface is in Spanish only for now. This page gives the Spanish name of ea
   wherever you drag them, and they keep running in the background. Pick a Windows sound or a file of your own; when it
   goes off, the mascot shows up holding an alarm clock.
 - **A mascot with a schedule**: it sleeps, drinks coffee, works, eats or listens to music depending on the time. You can
-  use [your own](#custom-mascots) in SVG.
+  use [your own](#custom-mascots) in SVG or turn it off. The default one is inspired by Claude, by Anthropic
+  ([notice](#mascot-notice)).
 - **Folder groups**: several desktop folders in a single place. One click opens a small window to pick the folder. There
   are four styles:
   - **Grid** (Cuadrícula), **Stack** (Pila) and **Capsule** (Cápsula): they take up little space and open when clicked.
@@ -115,7 +116,7 @@ You need Rust, Python and [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 or
 cargo build --release --workspace
 python instalador\licencias.py target\LICENCIAS-DE-TERCEROS.txt
 ISCC.exe instalador\vitral.iss
-.\target\Vitral-0.2.0-instalador.exe
+.\target\Vitral-0.2.1-instalador.exe
 ```
 
 ## How to use it
@@ -210,6 +211,15 @@ Weather data by [Open-Meteo](https://open-meteo.com). The panel is built with Sl
 
 <a href="https://slint.dev"><img src="https://raw.githubusercontent.com/slint-ui/slint/master/logo/MadeWithSlint-logo-whitebg.png" width="140" alt="Made with Slint"></a>
 
+### Mascot notice
+
+The default mascot is inspired by Claude, by [Anthropic](https://www.anthropic.com). The name and the rights to Claude and
+its image belong to Anthropic and are not covered by Vitral's MIT license. Vitral is an independent project, not affiliated
+with or endorsed by Anthropic.
+
+You can turn the mascot off in the panel with the **Clock → Mascot** switch (Reloj → Mascota), or replace it with
+[your own](#custom-mascots).
+
 ## License
 
-[MIT](LICENSE). The libraries it includes keep their own.
+[MIT](LICENSE). The libraries it includes keep their own, and the default mascot has its [own notice](#mascot-notice).

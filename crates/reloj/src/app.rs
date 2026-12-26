@@ -1073,6 +1073,10 @@ fn releer() {
         if let Ok((x, roto)) = Ajustes::leer(&a.datos) {
             a.ajustes = x;
             a.roto = roto.or(a.roto.take());
+            // Si se acaba de ocultar a medio paso, no lo termina
+            if !a.ajustes.mascota_visible {
+                a.paseo = None;
+            }
         }
         if let Ok((g, roto)) = Grupos::leer(&a.datos) {
             a.grupos = g;

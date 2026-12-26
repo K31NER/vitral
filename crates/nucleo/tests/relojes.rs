@@ -113,6 +113,18 @@ fn paseo_va_y_vuelve() {
 }
 
 #[test]
+fn paseo_marca_el_minuto_sin_mascota() {
+    for h in [10, 11] {
+        for m in 0..60 {
+            let e = componer(Estilo::Paseo, &a_las(h, m), &Opciones { mascota: false, ..TODO });
+            let marcas = |c| e.trazos.iter().filter(|t| matches!(t, Trazo::Rect { color, .. } if *color == c)).count();
+            assert_eq!((marcas(Color::Detalle), marcas(Color::Fijo(0x6b6964ff))), (m as usize + 1, 59 - m as usize));
+            assert!(e.mascota.is_none());
+        }
+    }
+}
+
+#[test]
 fn cornisa_avanza_de_cifra() {
     let x: Vec<_> = [0, 15, 30, 45].iter().map(|m| sitio(Estilo::Cornisa, 10, *m).x).collect();
     assert!(x.windows(2).all(|p| p[0] < p[1]), "{x:?}");

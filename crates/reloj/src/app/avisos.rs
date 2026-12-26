@@ -80,7 +80,8 @@ impl Cartel {
                 (e, z.into_iter().map(|z| z.0).collect())
             }
             Dice::Suena { titulo, dice, otro, .. } => {
-                let (e, b) = componer_suena(titulo, dice, otro, self.sobre);
+                let mascota = con(|a| a.ajustes.mascota_visible).unwrap_or_default();
+                let (e, b) = componer_suena(titulo, dice, otro, mascota, self.sobre);
                 (e, b.to_vec())
             }
         }

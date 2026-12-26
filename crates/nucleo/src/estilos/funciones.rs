@@ -331,18 +331,25 @@ pub fn componer_funciones(
     (escena(Rect::new(M, M, W + 32.0, fin + 16.0 - M), 22.0, h.t), h.z)
 }
 
-/// Lo que sale al sonar. Los botones son posponer (o repetir) y parar.
-pub fn componer_suena(titulo: &str, dice: &str, otro: &str, sobre: Option<usize>) -> (Escena, [Rect; 2]) {
+/// Lo que sale al sonar. Los botones son posponer (o repetir) y parar. Sin mascota, el texto ocupa su sitio.
+pub fn componer_suena(
+    titulo: &str,
+    dice: &str,
+    otro: &str,
+    mascota: bool,
+    sobre: Option<usize>,
+) -> (Escena, [Rect; 2]) {
     const ANCHO: f32 = 372.0;
     let (x, w) = (M + 18.0, ANCHO - 36.0);
     let mut h = Hoja { t: vec![], z: vec![], sobre };
-    h.t.push(texto(x + 108.0, M + 46.0, 21.0, Alinear::Izquierda, w - 108.0, Letra::Semi, Color::Tinta, titulo));
-    h.t.push(texto(x + 108.0, M + 69.0, 16.0, Alinear::Izquierda, w - 108.0, Letra::Normal, TENUE, dice));
+    let hueco = if mascota { 108.0 } else { 0.0 };
+    h.t.push(texto(x + hueco, M + 46.0, 21.0, Alinear::Izquierda, w - hueco, Letra::Semi, Color::Tinta, titulo));
+    h.t.push(texto(x + hueco, M + 69.0, 16.0, Alinear::Izquierda, w - hueco, Letra::Normal, TENUE, dice));
     let mitad = (w - 8.0) / 2.0;
     let botones = [Rect::new(x, M + 94.0, mitad, 42.0), Rect::new(x + mitad + 8.0, M + 94.0, mitad, 42.0)];
     h.boton(botones[0], Toque::Pausar, false, otro);
     h.boton(botones[1], Toque::Cancelar, true, "Parar");
     let mut e = escena(Rect::new(M, M, ANCHO, 152.0), 20.0, h.t);
-    e.mascota = Some(SitioMascota { x: x + 46.0, y: M + 80.0, giro: 0.0, escala: 3.9 });
+    e.mascota = mascota.then_some(SitioMascota { x: x + 46.0, y: M + 80.0, giro: 0.0, escala: 3.9 });
     (e, botones)
 }
