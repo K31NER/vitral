@@ -1,6 +1,6 @@
 //! Pasa una escena a píxeles con Direct2D por software y la pone en una ventana transparente.
 use std::path::Path;
-use vitral_nucleo::{Alinear, Color, Cuadro, Escena, Letra, Paso, Rect, Trazo, funda};
+use vitral_nucleo::{Alinear, Color, Cuadro, Escena, Letra, Paso, Rect, Trazo, caja_mascota, funda};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::*;
 use windows::Win32::Graphics::Direct2D::*;
@@ -100,7 +100,13 @@ impl Drop for Lienzo {
 
 pub enum Mascota<'a> {
     Trazos(&'a [Trazo]),
-    Imagen(&'a ID2D1Bitmap),
+    Imagen(&'a Dibujo),
+}
+
+/// Una mascota propia, lista para pintar.
+pub struct Dibujo {
+    imagen: ID2D1Bitmap,
+    pub caja: Rect,
 }
 
 pub struct Pintor {
@@ -206,6 +212,12 @@ impl Pintor {
             redondear(&mut px, lado, radio);
             self.imagen(&(lado, lado, px))
         }
+    }
+
+    pub fn leer_mascota(&self, png: &Path, escala: f32) -> Result<Dibujo> {
+        let caja = caja_mascota(png);
+        let lado = |x: f32| (x * escala).round().max(1.0) as u32;
+        Ok(Dibujo { imagen: self.leer_png(png, lado(caja.w), lado(caja.h))?, caja })
     }
 
     /// Lee un PNG ya reducido a `w` x `h`.
@@ -380,7 +392,7 @@ impl Pintor {
                 Mascota::Trazos(v) => self.trazos(v, t, detalle, &[]),
                 Mascota::Imagen(i) => {
                     self.destino.SetTransform(&t);
-                    self.poner_imagen(i, &CAJA_MASCOTA);
+                    self.poner_imagen(&i.imagen, &i.caja);
                     Ok(())
                 }
             }
@@ -557,11 +569,8 @@ impl Pintor {
     }
 }
 
-/// Caja de una mascota propia, en las mismas unidades que Cuco y con los pies en (0, 0).
-pub const CAJA_MASCOTA: Rect = Rect::new(-9.0, -14.0, 18.0, 14.0);
-
 /// Lo más lejos que llega cualquier dibujo de la mascota desde sus pies.
-const ALCANCE_MASCOTA: f32 = 20.0;
+const ALCANCE_MASCOTA: f32 = 21.0;
 
 #[cfg(test)]
 mod pruebas {

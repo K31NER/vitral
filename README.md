@@ -161,6 +161,11 @@ You can also add the whole set at once by selecting several files with these nam
 | `camina.svg` | When taking each minute's step (walking) |
 | `alarma.svg` | While an alarm or the timer goes off (alarm) |
 
+Without `camina.svg`, the mascot keeps doing what it was doing while it takes the step. To make its legs move, add a
+second frame with `-paso` in the name, such as `cafe-paso.svg`: both alternate. Drawings are fitted into an 18 × 14 frame;
+with `overflow="visible"` in the `<svg>` tag, whatever sticks out of the `viewBox` is shown too (up to 4 units on each side
+and 2 above).
+
 Each file can be up to 1 MB. They are converted to images when you add them, so they don't run anything.
 
 ## What happens to grouped folders

@@ -157,6 +157,11 @@ También puedes añadir el set completo de una vez, seleccionando varios archivo
 | `camina.svg` | Al dar el paso de cada minuto |
 | `alarma.svg` | Mientras suena una alarma o el temporizador |
 
+Sin `camina.svg`, la mascota sigue con lo que estuviera haciendo mientras da el paso. Para que mueva las patas, añade un
+segundo fotograma con `-paso` en el nombre, como `cafe-paso.svg`: se alternan los dos. Los dibujos se ajustan a un marco de
+18 × 14; con `overflow="visible"` en la etiqueta `<svg>` también se ve lo que se sale del `viewBox` (hasta 4 unidades por
+cada lado y 2 por arriba).
+
 Cada archivo puede pesar hasta 1 MB. Se convierten en imágenes al añadirlos, así que no ejecutan nada.
 
 ## Qué pasa con las carpetas agrupadas

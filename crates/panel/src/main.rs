@@ -358,15 +358,16 @@ impl Estado {
         let c = e.caja;
         ui.set_forma(c.w / c.h);
         // Una mascota propia va encima, como imagen; Cuco es parte del dibujo
-        let img = propia.filter(|_| a.mascota_visible).and_then(|p| Image::load_from_path(&p).ok());
-        if let (Some(i), Some(s)) = (&img, e.mascota) {
+        let img = propia.filter(|_| a.mascota_visible);
+        let img = img.and_then(|p| Some((Image::load_from_path(&p).ok()?, caja_mascota(&p))));
+        if let (Some((i, m)), Some(s)) = (&img, e.mascota) {
             ui.set_muestra_mascota(i.clone());
             let k = s.escala;
             ui.set_sitio(Sitio {
-                x: (s.x - 9.0 * k - c.x) / c.w,
-                y: (s.y - 14.0 * k - c.y) / c.h,
-                w: 18.0 * k / c.w,
-                h: 14.0 * k / c.h,
+                x: (s.x + m.x * k - c.x) / c.w,
+                y: (s.y + m.y * k - c.y) / c.h,
+                w: m.w * k / c.w,
+                h: m.h * k / c.h,
             });
         } else {
             ui.set_muestra_mascota(Image::default());

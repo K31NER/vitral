@@ -29,7 +29,7 @@ pub use fechas::*;
 pub use fondo::fondo_activo;
 pub use funciones::*;
 pub use grupos::{EstiloGrupo, Grupo, Grupos, MAX_CARPETAS};
-pub use mascota::{CUCO, Pose, imagen_mascota};
+pub use mascota::{CUCO, PUNTOS, Pose, caja_mascota, imagen_mascota, imagen_paseo};
 pub use momento::{Actividad, Momento};
 pub use widgets::*;
 pub use zonas::colocar;

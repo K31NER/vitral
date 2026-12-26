@@ -47,7 +47,7 @@ struct Cartel {
     sobre: Option<usize>,
     pulsado: Option<usize>,
     /// La mascota propia del usuario, si tiene.
-    mascota: Option<ID2D1Bitmap>,
+    mascota: Option<Dibujo>,
 }
 
 thread_local! {
@@ -176,9 +176,7 @@ fn abrir(dice: Dice, detalle: u32) {
     if let Some(m) = suya {
         c.mascota = con(|a| {
             let ruta = imagen_mascota(&a.ajustes.mascota, Pose::Alarma, &a.datos)?;
-            let k = escala * m.escala;
-            let (w, h) = ((CAJA_MASCOTA.w * k).round() as u32, (CAJA_MASCOTA.h * k).round() as u32);
-            a.pintor.leer_png(&ruta, w, h).ok()
+            a.pintor.leer_mascota(&ruta, escala * m.escala).ok()
         })
         .flatten();
     }

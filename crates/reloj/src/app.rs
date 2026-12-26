@@ -11,7 +11,7 @@ use crate::{
     iconos,
     musica::Escucha,
     ocultar,
-    pintor::{CAJA_MASCOTA, Foto, Lienzo, Mascota, Pintor},
+    pintor::{Dibujo, Foto, Lienzo, Mascota, Pintor},
     sistema,
     tiempo::ms_hasta_minuto,
 };
@@ -190,7 +190,8 @@ struct App {
     ultimo_cierre: Option<(u32, Instant)>,
     paseo: Option<Paseo>,
     sitio_mascota: Option<SitioMascota>,
-    mascota: Option<(PathBuf, u32, ID2D1Bitmap)>,
+    mascota: Option<(PathBuf, f32, Dibujo)>,
+    mascota_previa: Option<(PathBuf, f32, Dibujo)>,
     fondo: Option<String>,
     fondo_fecha: Option<SystemTime>,
     dibujos: isize,
@@ -383,16 +384,19 @@ impl App {
         self.widgets.iter_mut().find(|w| w.v == v)
     }
 
-    fn preparar_mascota(&mut self, escala: f32, pose: Pose) {
-        let ruta = imagen_mascota(&self.ajustes.mascota, pose, &self.datos);
-        let ancho = (CAJA_MASCOTA.w * escala).round().max(1.0) as u32;
-        match (&self.mascota, ruta) {
-            (Some((r, w, _)), Some(n)) if *r == n && *w == ancho => {}
-            (_, Some(n)) => {
-                let alto = (CAJA_MASCOTA.h * escala).round().max(1.0) as u32;
-                self.mascota = self.pintor.leer_png(&n, ancho, alto).ok().map(|i| (n, ancho, i));
-            }
-            (_, None) => self.mascota = None,
+    /// Deja en `mascota` el dibujo de `ruta`. Guarda también el anterior: al andar se alternan dos.
+    fn preparar_mascota(&mut self, escala: f32, ruta: Option<PathBuf>) {
+        let Some(n) = ruta else {
+            (self.mascota, self.mascota_previa) = (None, None);
+            return;
+        };
+        let es = |m: &Option<(PathBuf, f32, Dibujo)>| m.as_ref().is_some_and(|m| m.0 == n && m.1 == escala);
+        if es(&self.mascota) {
+            return;
+        }
+        std::mem::swap(&mut self.mascota, &mut self.mascota_previa);
+        if !es(&self.mascota) {
+            self.mascota = self.pintor.leer_mascota(&n, escala).ok().map(|d| (n, escala, d));
         }
     }
 
@@ -417,11 +421,12 @@ impl App {
             self.sitio_mascota = e.mascota;
             if let Some(m) = &mut e.mascota {
                 let pose = if alarma.is_some() { Pose::Alarma } else { ahora().actividad().into() };
-                self.preparar_mascota(escala * m.escala, pose);
+                let ruta = imagen_mascota(&self.ajustes.mascota, pose, &self.datos);
+                self.preparar_mascota(escala * m.escala, ruta);
                 if let Some(giro) = alarma {
                     m.giro += giro;
-                    // Con el despertador en alto, Cuco es más grande
-                    m.escala *= if self.mascota.is_none() { 0.7 } else { 1.0 };
+                    // Con el despertador en alto, Cuco es más grande; un dibujo que sobresale, también
+                    m.escala *= if self.mascota.as_ref().is_none_or(|m| m.2.caja.h > 14.0) { 0.7 } else { 1.0 };
                 }
             }
         }
@@ -465,7 +470,8 @@ impl App {
         let m = SitioMascota::entre(p.desde, fin, ms / PASEO_MS);
         let patas = ms < PASEO_MS && ((ms / 120.0) as u32).is_multiple_of(2);
         let (caja, escala) = (e.caja, self.widgets[i].escala);
-        self.preparar_mascota(escala * m.escala, Pose::Camina);
+        let ruta = imagen_paseo(&self.ajustes.mascota, ahora().actividad(), patas, &self.datos);
+        self.preparar_mascota(escala * m.escala, ruta);
         let trazos = cuco(Pose::Camina, patas);
         let mascota = match &self.mascota {
             Some((_, _, i)) => Mascota::Imagen(i),
@@ -1106,7 +1112,7 @@ fn releer() {
         }
         a.cuerpo = None;
         // Puede haber cambiado el dibujo sin cambiar de nombre
-        a.mascota = None;
+        (a.mascota, a.mascota_previa) = (None, None);
     });
     cerrar_abierto();
     let c = poner_carpetas(true);
@@ -2258,6 +2264,7 @@ pub fn iniciar(escritorio: PathBuf, datos: PathBuf) -> Result<()> {
             paseo: None,
             sitio_mascota: None,
             mascota: None,
+            mascota_previa: None,
             fondo: None,
             fondo_fecha: None,
             dibujos: 0,
