@@ -1,0 +1,89 @@
+# Compila Vitral, pasa las pruebas y prepara el instalador de Windows.
+# Con una etiqueta v* publica además la release; a mano, sin etiqueta, solo deja el artefacto.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Etiqueta ya existente que compilar y publicar (vacío: solo compilar)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+  # Sin esto los programas piden vcruntime140.dll, que no viene con Windows
+  RUSTFLAGS: -C target-feature=+crt-static
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Versión
+        run: |
+          $meta = cargo metadata --no-deps --format-version 1 --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $version = (($meta | ConvertFrom-Json).packages | Where-Object name -eq 'vitral').version
+          if (-not $version) { throw 'No se encuentra la versión en Cargo.toml' }
+          if ($env:TAG -and $env:TAG -cne "v$version") {
+            throw "La etiqueta $env:TAG no coincide con la versión $version de Cargo.toml"
+          }
+          "VERSION=$version" >> $env:GITHUB_ENV
+
+      - name: Pruebas
+        run: cargo test --workspace --locked
+
+      - name: Compilar
+        run: cargo build --release --workspace --locked
+
+      # Inno Setup 6 ya viene en la imagen de Windows; «modern dynamic» pide la 6.6 o posterior
+      - name: Instalador
+        run: |
+          python instalador/licencias.py target/LICENCIAS-DE-TERCEROS.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          iscc /Qp instalador/vitral.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $nombre = "Vitral-$env:VERSION-instalador.exe"
+          New-Item -ItemType Directory dist | Out-Null
+          Copy-Item "target/$nombre" dist/
+          $hash = (Get-FileHash "dist/$nombre" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $nombre`n" | Set-Content dist/SHA256SUMS.txt -NoNewline
+          Get-Content dist/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vitral-${{ env.VERSION }}-windows
+          path: dist/
+          if-no-files-found: error
+
+      - name: Publicar la release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $archivos = (Get-ChildItem dist -File).FullName
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG $archivos --clobber
+          } else {
+            gh release create $env:TAG $archivos --verify-tag --generate-notes --title "Vitral $env:VERSION"
+          }
