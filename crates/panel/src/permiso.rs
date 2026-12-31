@@ -59,7 +59,10 @@ mod pruebas {
         };
         let yo = format!(r"{}\{}", std::env::var("USERDOMAIN").unwrap(), std::env::var("USERNAME").unwrap());
         assert!(hay(&r));
+        icacls(&format!("\"{}\" /grant *S-1-5-32-545:F *S-1-5-32-544:F", r.display()));
         icacls(&format!("\"{}\" /inheritance:r /grant:r \"{yo}:(RX,WDAC)\"", r.display()));
+        // Según la carpeta, administradores, sistema y usuarios tienen permisos propios y no heredados
+        icacls(&format!("\"{}\" /remove:g *S-1-5-32-544 *S-1-5-18 *S-1-5-32-545", r.display()));
         let antes = hay(&r);
         icacls(&orden(&r, &yo));
         let (despues, escribir) = (hay(&r), std::fs::write(&r, "y").is_ok());
