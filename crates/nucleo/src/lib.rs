@@ -28,7 +28,7 @@ pub use estilos::{Estilo, Opciones, componer};
 pub use fechas::*;
 pub use fondo::fondo_activo;
 pub use funciones::*;
-pub use grupos::{EstiloGrupo, Grupo, Grupos, MAX_CARPETAS};
+pub use grupos::{EstiloGrupo, Grupo, Grupos, MAX_CARPETAS, es_acceso, nombre_visible, posibles, ubicar};
 pub use mascota::{CUCO, PUNTOS, Pose, caja_mascota, imagen_mascota, imagen_paseo};
 pub use momento::{Actividad, Momento};
 pub use widgets::*;

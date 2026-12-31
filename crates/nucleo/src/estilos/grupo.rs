@@ -1,5 +1,5 @@
 //! Los cuatro aspectos de un grupo de carpetas y la ventana que se abre al tocarlo.
-use crate::{Alinear, Color, Escena, EstiloGrupo, Letra, Rect, Trazo};
+use crate::{Alinear, Color, Escena, EstiloGrupo, Letra, Rect, Trazo, nombre_visible};
 
 const ICONO: f32 = 60.0;
 const CELDA: (f32, f32) = (104.0, 100.0);
@@ -34,7 +34,7 @@ fn rejilla(x: f32, y: f32, columnas: usize, carpetas: &[String], trazos: &mut Ve
     for (i, n) in carpetas.iter().enumerate() {
         let r = Rect::new(x + (i % columnas) as f32 * CELDA.0, y + (i / columnas) as f32 * CELDA.1, CELDA.0, CELDA.1);
         trazos.push(imagen(r.x + (r.w - ICONO) / 2.0, r.y + 6.0, ICONO, i));
-        trazos.push(texto(r.x + r.w / 2.0, r.y + 86.0, 15.0, Alinear::Centro, r.w - 8.0, n));
+        trazos.push(texto(r.x + r.w / 2.0, r.y + 86.0, 15.0, Alinear::Centro, r.w - 8.0, nombre_visible(n)));
         zonas.push(r);
     }
     zonas

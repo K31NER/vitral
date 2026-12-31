@@ -3,6 +3,7 @@
 mod app;
 mod clima;
 mod iconos;
+mod imagen;
 mod musica;
 mod ocultar;
 mod pintor;
@@ -27,6 +28,11 @@ pub fn carpeta(id: &GUID) -> Result<PathBuf> {
     }
 }
 
+/// El escritorio de la persona y el común a todos los usuarios.
+pub fn lugares() -> Result<Vec<PathBuf>> {
+    Ok([carpeta(&FOLDERID_Desktop)?].into_iter().chain(carpeta(&FOLDERID_PublicDesktop)).collect())
+}
+
 fn main() -> Result<()> {
     let mostrar = std::env::args().any(|a| a == "--mostrar-todo");
     unsafe {
@@ -40,7 +46,9 @@ fn main() -> Result<()> {
                 let Some(p) = dato.to_str().and_then(|p| p.parse::<u16>().ok()) else { return Ok(()) };
                 (HSTRING::from(format!("http://localhost:{p}")), w!("open"))
             } else {
-                (HSTRING::from(dato), w!("explore"))
+                // Un acceso directo se abre como con doble clic, permiso de administrador incluido
+                let verbo = if std::path::Path::new(&dato).is_dir() { w!("explore") } else { w!("open") };
+                (HSTRING::from(dato), verbo)
             };
             return ShellExecuteExW(&mut SHELLEXECUTEINFOW {
                 cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -60,7 +68,7 @@ fn main() -> Result<()> {
             });
             return hilo.join().unwrap_or(Ok(()));
         }
-        let escritorio = carpeta(&FOLDERID_Desktop)?;
+        let lugares = lugares()?;
         // `VITRAL_DATOS` sirve para probar sin tocar los ajustes de verdad
         let datos = match std::env::var_os("VITRAL_DATOS") {
             Some(d) => d.into(),
@@ -91,14 +99,14 @@ fn main() -> Result<()> {
                         r == WAIT_OBJECT_0
                     });
                     // Y se comprueba que no haya quedado ninguna oculta
-                    std::process::exit(!(listo && app::mostrar_todo(&escritorio, &datos)) as i32);
+                    std::process::exit(!(listo && app::mostrar_todo(&lugares, &datos)) as i32);
                 }
             }
             return Ok(());
         }
         if mostrar {
-            std::process::exit(!app::mostrar_todo(&escritorio, &datos) as i32);
+            std::process::exit(!app::mostrar_todo(&lugares, &datos) as i32);
         }
-        app::iniciar(escritorio, datos)
+        app::iniciar(lugares, datos)
     }
 }

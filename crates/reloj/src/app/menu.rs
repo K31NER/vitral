@@ -58,15 +58,22 @@ pub fn armar(de: De) -> Option<(Menu, Vec<Orden>, u32)> {
             }
             De::Widget(Que::Grupo(id)) => {
                 let g = a.grupos.de(id)?;
-                let n = a.existentes(g).len();
+                let dentro = a.existentes(g);
+                let (n, mezcla) = (dentro.len(), dentro.iter().any(|c| es_acceso(c)));
+                let vuelve = if mezcla { "Todo vuelve al escritorio" } else { "Las carpetas vuelven al escritorio" };
                 let ops = vec![
                     estilo(),
                     op(IconoMenu::Candado, "Bloquear posición", "", Some(g.bloqueado)),
                     configurar("grupos"),
                     None,
-                    op(IconoMenu::Deshacer, "Deshacer grupo", "Las carpetas vuelven al escritorio", None),
+                    op(IconoMenu::Deshacer, "Deshacer grupo", vuelve, None),
                 ];
-                let carpetas = if n == 1 { "carpeta" } else { "carpetas" };
+                let carpetas = match (mezcla, n) {
+                    (true, 1) => "acceso directo",
+                    (true, _) => "elementos",
+                    (_, 1) => "carpeta",
+                    _ => "carpetas",
+                };
                 let nota = format!("Estilo {} · {n} {carpetas}", g.estilo.nombre());
                 let ordenes = vec![Orden::Estilo, Orden::Bloquear, Orden::Configurar, Orden::Deshacer];
                 (Cabecera::Grupo, g.nombre.clone(), nota, ops, ordenes)

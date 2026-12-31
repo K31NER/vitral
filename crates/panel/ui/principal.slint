@@ -1,9 +1,39 @@
 import { Tema, Texto, Pulsable, Interruptor, Boton, Fila, Segmentos, Miniatura, Campo, Trazo, Colores, Selector, Barra, Desliza } from "piezas.slint";
 
 export struct Vista { id: string, nombre: string, imagen: image, propia: bool }
-export struct GrupoVista { id: int, nombre: string, cuantas: int, imagen: image }
+export struct GrupoVista { id: int, nombre: string, nota: string, imagen: image }
 export struct Sitio { x: float, y: float, w: float, h: float }
-export struct Carpeta { nombre: string, dentro: bool, otro: string }
+// `nombre` es el del archivo; `texto`, el que se lee.
+export struct Carpeta { nombre: string, texto: string, icono: image, dentro: bool, otro: string }
+
+component Apartado inherits Texto {
+    height: 25px;
+    vertical-alignment: bottom;
+    color: Tema.tenue; font-size: 12px; font-weight: 600;
+}
+
+// Algo que se puede meter en un grupo.
+component FilaGrupo inherits Pulsable {
+    in property <Carpeta> c;
+    height: 32px; border-radius: 6px;
+    background: self.encima ? Tema.tarjeta : transparent;
+    etiqueta: c.texto; marcable: true; marcado: c.dentro;
+    HorizontalLayout {
+        padding-left: 6px; padding-right: 14px; spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 17px; height: 17px; border-radius: 4px;
+                background: c.dentro ? Tema.acento : transparent;
+                border-width: c.dentro ? 0px : 1.5px; border-color: #7a797e;
+                if c.dentro: Path { x: 4px; y: 5px; width: 9px; height: 7px; stroke: white; stroke-width: 2px; commands: "M0 4L3 7L9 0"; }
+            }
+        }
+        VerticalLayout { alignment: center; Image { width: 18px; height: 18px; image-fit: contain; source: c.icono; } }
+        Texto { text: c.texto; overflow: elide; horizontal-stretch: 1; }
+        if c.otro != "": Texto { text: "en " + c.otro; color: Tema.tenue; font-size: 12px; }
+    }
+}
 
 export struct OtroVista { pagina: string, nombre: string, nota: string, imagen: image, visible: bool }
 export struct EstiloVista { nombre: string, nota: string, imagen: image }
@@ -101,6 +131,8 @@ export component Principal inherits Window {
     in property <[Vista]> grupo-estilos;
     in property <int> grupo-estilo;
     in property <[Carpeta]> carpetas;
+    in property <[Carpeta]> accesos;
+    in property <bool> grupo-accesos;
 
     // Reloj y widgets con el mismo color
     in property <bool> detalle-comun: true;
@@ -163,6 +195,7 @@ export component Principal inherits Window {
     callback editar-grupo(int);
     callback cambiar-grupo(string, string);
     callback marcar(string, bool);
+    callback aceptar-accesos(bool);
     callback deshacer-grupo();
 
     forward-focus: teclado;
@@ -570,7 +603,7 @@ export component Principal inherits Window {
                 padding: 14px; padding-top: 0px;
                 spacing: 8px;
                 Texto {
-                    text: "Varias carpetas del escritorio en un solo sitio. No se mueven: su ruta sigue siendo la misma.";
+                    text: "Varias carpetas y accesos directos del escritorio en un solo sitio. No se mueven: su ruta sigue siendo la misma.";
                     color: Tema.tenue; wrap: word-wrap;
                 }
                 Desliza {
@@ -592,7 +625,7 @@ export component Principal inherits Window {
                                 VerticalLayout {
                                     alignment: center;
                                     Texto { text: g.nombre; font-weight: 600; overflow: elide; }
-                                    Texto { text: g.cuantas == 0 ? "Sin carpetas: no se ve en el escritorio" : g.cuantas == 1 ? "1 carpeta" : g.cuantas + " carpetas"; color: Tema.tenue; font-size: 12px; }
+                                    Texto { text: g.nota; color: Tema.tenue; font-size: 12px; }
                                 }
                             }
                         }
@@ -615,38 +648,38 @@ export component Principal inherits Window {
                         pulsado => { root.cambiar-grupo("estilo", i); }
                     }
                 }
-                Texto { text: "Carpetas de tu escritorio"; font-weight: 600; }
+                Rectangle {
+                    height: 54px; border-radius: 11px; background: Tema.tarjeta;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 12px; spacing: 12px;
+                        VerticalLayout {
+                            alignment: center; horizontal-stretch: 1;
+                            Texto { text: "Aceptar accesos directos"; }
+                            Texto { text: "Programas y enlaces de tu escritorio"; color: Tema.tenue; font-size: 12px; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Interruptor { etiqueta: "Aceptar accesos directos"; marcado: root.grupo-accesos; pulsado => { root.aceptar-accesos(!root.grupo-accesos); } }
+                        }
+                    }
+                }
+                if !root.grupo-accesos: Texto { text: "Carpetas de tu escritorio"; font-weight: 600; }
                 Desliza {
                     vertical-stretch: 1;
                     alto: lista-carpetas.preferred-height;
                     lista-carpetas := VerticalLayout {
                         alignment: start;
-                        for c in root.carpetas: Pulsable {
-                            height: 32px; border-radius: 6px;
-                            background: self.encima ? Tema.tarjeta : transparent;
-                            etiqueta: c.nombre; marcable: true; marcado: c.dentro;
-                            pulsado => { root.marcar(c.nombre, !c.dentro); }
-                            HorizontalLayout {
-                                padding-left: 6px; padding-right: 14px; spacing: 10px;
-                                VerticalLayout {
-                                    alignment: center;
-                                    Rectangle {
-                                        width: 17px; height: 17px; border-radius: 4px;
-                                        background: c.dentro ? Tema.acento : transparent;
-                                        border-width: c.dentro ? 0px : 1.5px; border-color: #7a797e;
-                                        if c.dentro: Path { x: 4px; y: 5px; width: 9px; height: 7px; stroke: white; stroke-width: 2px; commands: "M0 4L3 7L9 0"; }
-                                    }
-                                }
-                                Texto { text: c.nombre; overflow: elide; horizontal-stretch: 1; }
-                                if c.otro != "": Texto { text: "en " + c.otro; color: Tema.tenue; font-size: 12px; }
-                            }
-                        }
+                        if root.grupo-accesos: Apartado { text: "Accesos directos"; }
+                        for c in root.accesos: FilaGrupo { c: c; pulsado => { root.marcar(c.nombre, !c.dentro); } }
+                        if root.grupo-accesos && root.accesos.length == 0: Texto { text: "  No hay accesos directos."; color: Tema.tenue; height: 32px; }
+                        if root.grupo-accesos: Apartado { text: "Carpetas"; }
+                        for c in root.carpetas: FilaGrupo { c: c; pulsado => { root.marcar(c.nombre, !c.dentro); } }
                         if root.carpetas.length == 0: Texto { text: "No hay carpetas en tu escritorio."; color: Tema.tenue; }
                     }
                 }
                 if root.mensaje != "": Texto { text: root.mensaje; color: Tema.tenue; font-size: 12px; wrap: word-wrap; }
                 Texto {
-                    text: "Mientras estén agrupadas tampoco salen al abrir «Escritorio» en el Explorador. Vuelven al deshacer el grupo o salir de Vitral.";
+                    text: (root.grupo-accesos ? "Mientras estén agrupados" : "Mientras estén agrupadas") + " tampoco salen al abrir «Escritorio» en el Explorador. Vuelven al deshacer el grupo o salir de Vitral.";
                     color: Tema.tenue; font-size: 12px; wrap: word-wrap;
                 }
                 HorizontalLayout {

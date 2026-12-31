@@ -152,3 +152,49 @@ fn miniatura_del_grupo_en_svg() {
     let s = a_svg(&componer_grupo(EstiloGrupo::Pila, "A", &nombres(5)).0, 0, &[]);
     assert_eq!(s.matches("#ffd45e").count(), 3);
 }
+
+#[test]
+fn accesos_directos_solo_si_el_grupo_los_acepta() {
+    let mut g = Grupos::default();
+    let id = g.crear("A", &["uno".into()]);
+    assert!(!g.de(id).unwrap().accesos, "apagado de serie");
+    g.aceptar(id, true);
+    g.poner(id, &["uno".into(), "GIA.lnk".into(), "Juego.URL".into()]);
+    assert_eq!(g.de(id).unwrap().carpetas, ["uno", "GIA.lnk", "Juego.URL"]);
+    g.aceptar(id, false);
+    assert!(!g.de(id).unwrap().accesos);
+    assert_eq!(g.de(id).unwrap().carpetas, ["uno"], "al apagarlo salen del grupo");
+}
+
+#[test]
+fn el_nombre_de_un_acceso_va_sin_extension() {
+    for (n, v) in
+        [("GIA.lnk", "GIA"), ("Juego.URL", "Juego"), ("v1.2", "v1.2"), ("nota.txt", "nota.txt"), (".lnk", ".lnk")]
+    {
+        assert_eq!(nombre_visible(n), v);
+        assert_eq!(es_acceso(n), n != v, "{n}");
+    }
+    let (x, _) = componer_abierto("A", &["GIA.lnk".into()]);
+    assert!(x.trazos.iter().any(|t| matches!(t, Trazo::Texto { texto, .. } if texto == "GIA")));
+}
+
+#[test]
+fn donde_esta_cada_cosa() {
+    let c = carpeta("ubicar");
+    let (mio, comun) = (c.join("mio"), c.join("comun"));
+    for d in [mio.join("uno"), comun.join("ajena")] {
+        fs::create_dir_all(d).unwrap();
+    }
+    for f in
+        [mio.join("nota"), mio.join("GIA.lnk"), comun.join("GIA.lnk"), comun.join("Steam.lnk"), comun.join("nota2")]
+    {
+        fs::write(f, "x").unwrap();
+    }
+    let l = [mio.clone(), comun.clone()];
+    assert_eq!(ubicar(&l, "uno"), Some(mio.join("uno")));
+    assert_eq!(ubicar(&l, "GIA.lnk"), Some(mio.join("GIA.lnk")), "primero el propio");
+    assert_eq!(ubicar(&l, "Steam.lnk"), Some(comun.join("Steam.lnk")));
+    for n in ["nota", "nota2", "ajena", "no.lnk"] {
+        assert_eq!(ubicar(&l, n), None, "{n}");
+    }
+}

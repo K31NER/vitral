@@ -48,6 +48,9 @@ The interface is in Spanish only for now. This page gives the Spanish name of ea
   - **Shelf** (Repisa): keeps the folders in view, one click away.
 
   The folders **are not moved**: their path stays the same for your programs.
+
+  Each group can also hold **shortcuts** to programs and websites, next to the folders: turn on «Aceptar accesos
+  directos» when editing it.
 - **Seven widgets**, each with four styles:
   - **To-do** (Pendientes): a short list of tasks to check off, add and remove.
   - **Ports** (Puertos): the development servers you have open, with their project. One click opens them in the browser and
@@ -115,7 +118,7 @@ You need Rust, Python and [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 or
 cargo build --release --workspace
 python instalador\licencias.py target\LICENCIAS-DE-TERCEROS.txt
 ISCC.exe instalador\vitral.iss
-.\target\Vitral-0.3.1-instalador.exe
+.\target\Vitral-0.4.0-instalador.exe
 ```
 
 ## How to use it
@@ -173,10 +176,12 @@ Each file can be up to 1 MB. They are converted to images when you add them, so 
 To remove a folder's icon from the desktop, Vitral marks the folder as **hidden and system**. While it is grouped:
 
 - It does not appear when you open "Desktop" in File Explorer, and some search tools may miss it.
+- The same happens to the shortcuts you group. If one belongs to the desktop shared by all users, it is hidden for all
+  of them, and Windows may ask for administrator permission.
 - It becomes visible again, in its place, when you take it out of the group, quit Vitral or uninstall it. If you shut down
   the PC, it gets its place back when Vitral opens again.
 
-If something goes wrong, this command shows every folder:
+If something goes wrong, this command shows everything again:
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\Vitral\vitral.exe" --mostrar-todo

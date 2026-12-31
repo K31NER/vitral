@@ -46,6 +46,9 @@ nativo, escrito en Rust y dibujado sin navegador: solo se redibuja cuando cambia
   - **Repisa**: deja las carpetas a la vista, a un clic.
 
   Las carpetas **no se mueven**: su ruta sigue siendo la misma para tus programas.
+
+  Cada grupo puede tener también **accesos directos** a programas y páginas web, junto a las carpetas: enciende
+  «Aceptar accesos directos» al editarlo.
 - **Siete widgets**, cada uno con cuatro estilos:
   - **Pendientes**: una lista corta de tareas para marcar, añadir y quitar.
   - **Puertos**: los servidores de desarrollo que tienes abiertos, con su proyecto. Un clic los abre en el navegador y la
@@ -112,7 +115,7 @@ Necesitas Rust, Python e [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 o p
 cargo build --release --workspace
 python instalador\licencias.py target\LICENCIAS-DE-TERCEROS.txt
 ISCC.exe instalador\vitral.iss
-.\target\Vitral-0.3.1-instalador.exe
+.\target\Vitral-0.4.0-instalador.exe
 ```
 
 ## Cómo se usa
@@ -169,10 +172,12 @@ Cada archivo puede pesar hasta 1 MB. Se convierten en imágenes al añadirlos, a
 Para quitar su icono del escritorio, Vitral marca la carpeta como **oculta y de sistema**. Mientras esté agrupada:
 
 - No sale al abrir «Escritorio» en el Explorador y puede faltar en algún buscador.
+- Lo mismo pasa con los accesos directos agrupados. Si uno es del escritorio común a todos los usuarios, se esconde
+  para todos, y Windows puede pedir permiso de administrador.
 - Vuelve a verse en su sitio al sacarla del grupo, al salir de Vitral o al desinstalarlo. Si apagas el PC, recupera el
   sitio cuando Vitral se abre de nuevo.
 
-Si algo falla, este comando muestra todas las carpetas:
+Si algo falla, este comando vuelve a mostrarlo todo:
 
 ```powershell
 & "$env:LOCALAPPDATA\Programs\Vitral\vitral.exe" --mostrar-todo

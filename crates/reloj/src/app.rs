@@ -8,7 +8,7 @@ mod menu;
 
 use crate::{
     clima::segundos,
-    iconos,
+    iconos, imagen,
     musica::Escucha,
     ocultar,
     pintor::{Dibujo, Foto, Lienzo, Mascota, Pintor},
@@ -165,7 +165,8 @@ struct App {
     vigia: HWND,
     pintor: Pintor,
     datos: PathBuf,
-    escritorio: PathBuf,
+    /// El escritorio propio y el común a todos los usuarios.
+    lugares: Vec<PathBuf>,
     ajustes: Ajustes,
     grupos: Grupos,
     otros: Widgets,
@@ -373,7 +374,7 @@ impl App {
 
     /// Las que se borraron o renombraron fuera de Vitral no salen.
     fn existentes(&self, g: &Grupo) -> Vec<String> {
-        g.carpetas.iter().filter(|c| self.escritorio.join(c).is_dir()).cloned().collect()
+        g.carpetas.iter().filter(|c| ubicar(&self.lugares, c).is_some()).cloned().collect()
     }
 
     fn contar_faltan(&self) -> usize {
@@ -436,8 +437,8 @@ impl App {
         if let Que::Grupo(id) = que {
             let g = self.grupos.de(id).cloned().unwrap_or_default();
             let carpetas = self.existentes(&g);
-            let (pintor, escritorio) = (&self.pintor, &self.escritorio);
-            self.widgets[i].imagenes.cargar(pintor, escritorio, carpetas, &e, escala);
+            let (pintor, lugares) = (&self.pintor, &self.lugares);
+            self.widgets[i].imagenes.cargar(pintor, lugares, carpetas, &e, escala);
         }
         (self.widgets[i].zonas, self.widgets[i].acciones) = (zonas, acciones);
         let detalle = self.detalle(que);
@@ -791,7 +792,7 @@ impl App {
 }
 
 impl Imagenes {
-    fn cargar(&mut self, p: &Pintor, escritorio: &Path, carpetas: Vec<String>, e: &Escena, escala: f32) {
+    fn cargar(&mut self, p: &Pintor, lugares: &[PathBuf], carpetas: Vec<String>, e: &Escena, escala: f32) {
         let mayor = |m: f32, t: &Trazo| if let Trazo::Imagen { r, .. } = t { m.max(r.w) } else { m };
         let lado = (e.trazos.iter().fold(0.0, mayor) * escala).round() as i32;
         let clave = (carpetas, lado);
@@ -801,7 +802,8 @@ impl Imagenes {
         let usadas = |i: usize| e.trazos.iter().any(|t| matches!(t, Trazo::Imagen { cual, .. } if *cual == i));
         self.lista = (clave.0.iter().enumerate())
             .map(|(i, c)| {
-                usadas(i).then(|| iconos::de_carpeta(&escritorio.join(c), lado).and_then(|d| p.imagen(&d)).ok())?
+                let ruta = usadas(i).then(|| ubicar(lugares, c))??;
+                imagen::de(&ruta, lado).and_then(|d| p.imagen(&d)).ok()
             })
             .collect();
         self.clave = clave;
@@ -1027,12 +1029,12 @@ fn poner_carpetas(agrupar: bool) -> ocultar::Cambio {
     if agrupar && SALIENDO.get() {
         return Default::default();
     }
-    let Some((vigia, escritorio, datos, todas)) = con(|a| {
+    let Some((vigia, lugares, datos, todas)) = con(|a| {
         // Se puede cambiar de sitio con Vitral abierto (OneDrive, propiedades de la carpeta)
-        if let Ok(e) = crate::carpeta(&FOLDERID_Desktop) {
-            a.escritorio = e;
+        if let Ok(l) = crate::lugares() {
+            a.lugares = l;
         }
-        (a.vigia, a.escritorio.clone(), a.datos.clone(), agrupadas(&a.grupos))
+        (a.vigia, a.lugares.clone(), a.datos.clone(), agrupadas(&a.grupos))
     }) else {
         return Default::default();
     };
@@ -1043,11 +1045,11 @@ fn poner_carpetas(agrupar: bool) -> ocultar::Cambio {
     }
     let deseadas = if agrupar { todas.clone() } else { vec![] };
     let iconos = if deseadas.is_empty() { vec![] } else { iconos::leer().unwrap_or_default() };
-    let c = ocultar::aplicar(&escritorio, &datos, &deseadas, &todas, |n| {
+    let c = ocultar::aplicar(&lugares, &datos, &deseadas, &todas, |n| {
         iconos.iter().find(|i| i.nombre.to_lowercase() == n.to_lowercase()).map(|i| i.posicion)
     });
     if c.cambios > 0 {
-        iconos::refrescar(&escritorio);
+        iconos::refrescar(&lugares);
     }
     iconos::volver_con_calma(&c.mostradas);
     if !c.fuera.is_empty() {
@@ -1070,11 +1072,11 @@ fn poner_carpetas(agrupar: bool) -> ocultar::Cambio {
 }
 
 /// Muestra todas las carpetas sin abrir Vitral (`--mostrar-todo`).
-pub fn mostrar_todo(escritorio: &Path, datos: &Path) -> bool {
+pub fn mostrar_todo(lugares: &[PathBuf], datos: &Path) -> bool {
     let grupos = Grupos::leer(datos);
     let todas = grupos.as_ref().map(|g| agrupadas(&g.0)).unwrap_or_default();
-    let c = ocultar::aplicar(escritorio, datos, &[], &todas, |_| None);
-    iconos::refrescar(escritorio);
+    let c = ocultar::aplicar(lugares, datos, &[], &todas, |_| None);
+    iconos::refrescar(lugares);
     iconos::volver_con_calma(&c.mostradas);
     c.fallos.is_empty() && grupos.is_ok()
 }
@@ -1124,7 +1126,10 @@ fn releer() {
     refrescar(false);
     avisar_roto();
     if !c.fallos.is_empty() {
-        aviso(&format!("No se han podido agrupar: {}", c.fallos.join(", ")));
+        aviso(&format!(
+            "No se han podido agrupar: {}",
+            c.fallos.iter().map(|n| nombre_visible(n)).collect::<Vec<_>>().join(", ")
+        ));
     }
 }
 
@@ -1228,10 +1233,9 @@ fn paso_del_paseo(vigia: HWND) {
 // ---------- Grupos ----------
 
 fn abrir_carpeta(nombre: &str) {
-    let Some(ruta) = con(|a| a.escritorio.join(nombre)) else { return };
-    if !ruta.is_dir() {
-        return aviso(&format!("«{nombre}» ya no está en el escritorio."));
-    }
+    let Some(ruta) = con(|a| ubicar(&a.lugares, nombre)) else { return };
+    let nombre = nombre_visible(nombre);
+    let Some(ruta) = ruta else { return aviso(&format!("«{nombre}» ya no está en el escritorio.")) };
     // En otro proceso: ShellExecute deja cargados unos 6 MB de bibliotecas del Explorador
     let abierta =
         std::env::current_exe().and_then(|yo| std::process::Command::new(yo).arg("--abrir").arg(&ruta).spawn());
@@ -1311,7 +1315,7 @@ fn abrir_grupo(id: u32) {
         let (an, al) = ((escena.caja.w * escala).ceil(), (escena.caja.h * escala).ceil());
         let (x, y) = junto_a(grupo, (an, al), area());
         let mut imagenes = Imagenes::default();
-        imagenes.cargar(&a.pintor, &a.escritorio, carpetas.clone(), &escena, escala);
+        imagenes.cargar(&a.pintor, &a.lugares, carpetas.clone(), &escena, escala);
         let lienzo = Lienzo::nuevo(an as i32, al as i32).ok()?;
         a.abierto = Some(Abierto {
             v,
@@ -2198,7 +2202,7 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
             // Si no va a arrancar solo, no deja carpetas ocultas al apagar
             WM_ENDSESSION if w.0 != 0 && !arranca_con_windows() => {
                 SALIENDO.set(true);
-                if let Some((e, d, t)) = con(|a| (a.escritorio.clone(), a.datos.clone(), agrupadas(&a.grupos))) {
+                if let Some((e, d, t)) = con(|a| (a.lugares.clone(), a.datos.clone(), agrupadas(&a.grupos))) {
                     let c = ocultar::aplicar(&e, &d, &[], &t, |_| None);
                     ocultar::apuntar_sitios(&d, &c.mostradas);
                 }
@@ -2214,7 +2218,7 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
     }
 }
 
-pub fn iniciar(escritorio: PathBuf, datos: PathBuf) -> Result<()> {
+pub fn iniciar(lugares: Vec<PathBuf>, datos: PathBuf) -> Result<()> {
     unsafe {
         let modulo = GetModuleHandleW(None)?;
         type Proceso = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
@@ -2248,7 +2252,7 @@ pub fn iniciar(escritorio: PathBuf, datos: PathBuf) -> Result<()> {
         let mut app = App {
             vigia,
             pintor: Pintor::nuevo()?,
-            escritorio,
+            lugares,
             ajustes,
             grupos,
             otros,

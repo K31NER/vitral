@@ -32,7 +32,9 @@ pub struct Grupo {
     pub estilo: EstiloGrupo,
     pub bloqueado: bool,
     pub posicion: Option<(f32, f32)>,
-    /// Nombres de carpetas que están directamente en el escritorio. Nunca rutas.
+    /// Si admite accesos directos además de carpetas.
+    pub accesos: bool,
+    /// Nombres de lo que está directamente en el escritorio, con su extensión. Nunca rutas.
     pub carpetas: Vec<String>,
 }
 
@@ -44,6 +46,31 @@ pub struct Grupos {
 
 fn igual(a: &str, b: &str) -> bool {
     a.to_lowercase() == b.to_lowercase()
+}
+
+/// Accesos directos a programas (`.lnk`) y a direcciones (`.url`).
+pub fn es_acceso(nombre: &str) -> bool {
+    nombre_visible(nombre) != nombre
+}
+
+/// Como lo enseña el escritorio: los accesos directos, sin extensión.
+pub fn nombre_visible(nombre: &str) -> &str {
+    match nombre.rsplit_once('.') {
+        Some((n, e)) if !n.is_empty() && (igual(e, "lnk") || igual(e, "url")) => n,
+        _ => nombre,
+    }
+}
+
+/// Dónde puede estar algo agrupado. El primer lugar es el escritorio propio; en los demás, los
+/// comunes a todos los usuarios, solo se miran accesos directos.
+pub fn posibles<'a>(lugares: &'a [PathBuf], nombre: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
+    let cuantos = if es_acceso(nombre) { lugares.len() } else { 1 };
+    lugares.iter().take(cuantos).map(move |l| l.join(nombre))
+}
+
+/// La ruta de una carpeta o un acceso directo del escritorio, si sigue ahí.
+pub fn ubicar(lugares: &[PathBuf], nombre: &str) -> Option<PathBuf> {
+    posibles(lugares, nombre).find(|r| r.is_dir() || (es_acceso(nombre) && r.is_file()))
 }
 
 /// Quita rutas, repetidas y las que pasen del máximo.
@@ -98,6 +125,14 @@ impl Grupos {
             } else {
                 g.carpetas.retain(|c| !nuevas.iter().any(|n| igual(n, c)));
             }
+        }
+    }
+    /// Al dejar de aceptar accesos directos, los que hubiera salen del grupo.
+    pub fn aceptar(&mut self, id: u32, accesos: bool) {
+        let Some(g) = self.de_mut(id) else { return };
+        g.accesos = accesos;
+        if !accesos {
+            g.carpetas.retain(|c| !es_acceso(c));
         }
     }
     pub fn quitar(&mut self, id: u32) {

@@ -1,7 +1,10 @@
 //! Panel de Vitral: guarda los ajustes y avisa al reloj. Termina al cerrarse.
 #![windows_subsystem = "windows"]
 mod arranque;
+#[path = "../../reloj/src/imagen.rs"]
+mod imagen;
 mod importar;
+mod permiso;
 
 use slint::{
     ComponentHandle, Image, Model, ModelRc, PhysicalPosition, Timer, TimerMode, VecModel,
@@ -16,6 +19,7 @@ use slint::{
 };
 use std::{
     cell::{Cell, RefCell},
+    collections::HashMap,
     path::PathBuf,
     rc::Rc,
     time::Duration,
@@ -41,7 +45,10 @@ const MSJ_PROBAR: u32 = WM_APP + 12;
 
 struct Estado {
     datos: PathBuf,
-    escritorio: PathBuf,
+    /// El escritorio propio y el común a todos los usuarios.
+    lugares: Vec<PathBuf>,
+    /// Los iconos de la lista de un grupo ya leídos.
+    iconos: RefCell<HashMap<PathBuf, Image>>,
     ajustes: Ajustes,
     grupos: Grupos,
     otros: Widgets,
@@ -315,33 +322,51 @@ impl Estado {
         }
     }
 
-    /// Carpetas del escritorio: las visibles y las que ya están en un grupo.
-    fn carpetas(&self) -> Vec<Carpeta> {
+    /// Lo que se puede agrupar: lo visible y lo que ya está en un grupo. Accesos directos, si el grupo los acepta.
+    fn en_escritorio(&self, lado: i32) -> Vec<Carpeta> {
         use std::os::windows::fs::MetadataExt;
+        let Some(este) = self.grupos.de(self.grupo) else { return vec![] };
         let en = |n: &str| {
             self.grupos.grupos.iter().find(|g| g.carpetas.iter().any(|c| c.to_lowercase() == n.to_lowercase()))
         };
-        let mut v: Vec<Carpeta> = std::fs::read_dir(&self.escritorio)
-            .into_iter()
+        let mut v: Vec<Carpeta> = (self.lugares.iter())
+            .filter_map(|l| std::fs::read_dir(l).ok())
             .flatten()
             .flatten()
             .filter_map(|e| {
-                let nombre = e.file_name().into_string().ok()?;
-                let m = std::fs::metadata(e.path()).ok()?;
+                let (nombre, ruta) = (e.file_name().into_string().ok()?, e.path());
+                // Del escritorio común, solo accesos directos que no se llamen como uno propio
+                if ubicar(&self.lugares, &nombre)? != ruta || (es_acceso(&nombre) && !este.accesos) {
+                    return None;
+                }
                 let g = en(&nombre);
-                if !m.is_dir() || (g.is_none() && m.file_attributes() & 6 != 0) {
+                if g.is_none() && std::fs::metadata(&ruta).ok()?.file_attributes() & 6 != 0 {
                     return None;
                 }
                 let otro = g.filter(|g| g.id != self.grupo).map(|g| g.nombre.as_str()).unwrap_or_default();
                 Some(Carpeta {
                     dentro: g.is_some_and(|g| g.id == self.grupo),
                     otro: otro.into(),
+                    texto: nombre_visible(&nombre).into(),
+                    icono: self.icono(ruta, lado),
                     nombre: nombre.into(),
                 })
             })
             .collect();
         v.sort_by_key(|c| c.nombre.to_lowercase());
         v
+    }
+
+    fn icono(&self, ruta: PathBuf, lado: i32) -> Image {
+        let leer = |r: &PathBuf| {
+            let (w, h, mut px) = imagen::de(r, lado).ok()?;
+            px.as_chunks_mut::<4>().0.iter_mut().for_each(|p| p.swap(0, 2));
+            // Según el tamaño, Windows da los colores multiplicados por la transparencia o sin multiplicar
+            let sueltos = px.as_chunks::<4>().0.iter().any(|p| p[..3].iter().any(|c| *c > p[3]));
+            let b = slint::SharedPixelBuffer::clone_from_slice(&px, w, h);
+            Some(if sueltos { Image::from_rgba8(b) } else { Image::from_rgba8_premultiplied(b) })
+        };
+        self.iconos.borrow_mut().entry(ruta).or_insert_with_key(|r| leer(r).unwrap_or_default()).clone()
     }
 
     fn mostrar(&self, ui: &Principal) {
@@ -489,7 +514,13 @@ impl Estado {
             .map(|g| GrupoVista {
                 id: g.id as i32,
                 nombre: g.nombre.as_str().into(),
-                cuantas: g.carpetas.len() as i32,
+                nota: match (g.carpetas.len(), g.carpetas.iter().any(|c| es_acceso(c))) {
+                    (0, _) => "Vacío: no se ve en el escritorio".into(),
+                    (1, true) => "1 acceso directo".into(),
+                    (1, _) => "1 carpeta".into(),
+                    (n, true) => format!("{n} elementos").into(),
+                    (n, _) => format!("{n} carpetas").into(),
+                },
                 imagen: mini(g.estilo, &g.nombre, &g.carpetas),
             })
             .collect();
@@ -505,7 +536,11 @@ impl Estado {
         poner(ui.get_grupo_estilos(), estilos, |x| ui.set_grupo_estilos(x));
         ui.set_grupo_nombre(nombre.into());
         ui.set_grupo_estilo(g.map_or(0, |g| g.estilo as i32));
-        poner(ui.get_carpetas(), self.carpetas(), |x| ui.set_carpetas(x));
+        ui.set_grupo_accesos(g.is_some_and(|g| g.accesos));
+        let lado = (18.0 * ui.window().scale_factor()).round() as i32;
+        let (accesos, carpetas) = self.en_escritorio(lado).into_iter().partition(|c| es_acceso(&c.nombre));
+        poner(ui.get_accesos(), accesos, |x| ui.set_accesos(x));
+        poner(ui.get_carpetas(), carpetas, |x| ui.set_carpetas(x));
     }
 }
 
@@ -826,8 +861,22 @@ fn conectar(ui: &Principal, estado: &Comun) {
         });
         e.borrow().mostrar(&ui)
     });
+    al!(on_aceptar_accesos, |ui, e, si| {
+        let id = e.borrow().grupo;
+        e.borrow_mut().cambiar_grupos(|g| g.aceptar(id, si));
+        e.borrow().mostrar(&ui)
+    });
     al!(on_marcar, |ui, e, nombre, dentro| {
         let id = e.borrow().grupo;
+        // Fuera de su escritorio, Windows puede exigir permiso de administrador para esconderlo
+        let ruta = ubicar(&e.borrow().lugares, &nombre).filter(|r| dentro && es_acceso(&nombre) && !permiso::hay(r));
+        if let Some(r) = ruta
+            && !permiso::pedir(&r)
+        {
+            let t = format!("Sin el permiso de Windows, «{}» se queda en el escritorio.", nombre_visible(&nombre));
+            e.borrow().pendiente.set(Some(t));
+            return e.borrow().mostrar(&ui);
+        }
         e.borrow_mut().cambiar_grupos(|g| {
             let mut c = g.de(id).map(|g| g.carpetas.clone()).unwrap_or_default();
             c.retain(|n| n.to_lowercase() != nombre.to_lowercase());
@@ -904,7 +953,8 @@ fn main() -> Result<(), slint::PlatformError> {
         .map_or_else(|| carpeta(&FOLDERID_RoamingAppData).join("Vitral"), PathBuf::from);
     let estado = Rc::new(RefCell::new(Estado {
         datos,
-        escritorio: carpeta(&FOLDERID_Desktop),
+        lugares: vec![carpeta(&FOLDERID_Desktop), carpeta(&FOLDERID_PublicDesktop)],
+        iconos: Default::default(),
         ajustes: Ajustes::default(),
         grupos: Grupos::default(),
         otros: Widgets::default(),
