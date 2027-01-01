@@ -22,7 +22,7 @@ their path. It is 100% native, written in Rust and drawn without a browser: it o
 The interface is in Spanish only for now. This page gives the Spanish name of each option in parentheses.
 
 <p align="center">
-  <img src="capturas/escritorio.png" width="760" alt="Pixel clock, an open folder group and the Weather, Music, To-do, Ports, Calendar, Countdown and System widgets">
+  <img src="capturas/escritorio.png" width="760" alt="Pixel clock, an open folder group and the Weather, Music, To-do, Ports, Calendar, Countdown, System, Cleanup and Sound widgets">
 </p>
 
 ## Features
@@ -82,17 +82,21 @@ The interface is in Spanish only for now. This page gives the Spanish name of ea
 
 ![Alarm, timer, stopwatch and the alert when one goes off](capturas/funciones.png)
 
-![The four group styles](capturas/grupos.png)
+![The four group styles, and compact groups with a name, without it, with a line icon and with other corners](capturas/grupos.png)
 
 ![The To-do, Ports and System styles](capturas/widgets.png)
 
 ![The Calendar, Music, Weather and Countdown styles](capturas/widgets-dia.png)
+
+![The Cleanup, Projects, Sound and Tray styles](capturas/widgets-trabajo.png)
 
 | Panel | Clock settings |
 |---|---|
 | ![Panel home](capturas/panel-inicio.png) | ![Clock settings](capturas/panel-funciones.png) |
 | **Widget settings** | **Color picker** |
 | ![To-do settings](capturas/panel-widget.png) | ![Color picker](capturas/panel-color.png) |
+| **Group settings** | **Cleanup settings** |
+| ![Group settings](capturas/panel-grupo.png) | ![Cleanup settings](capturas/panel-limpieza.png) |
 
 ## Install
 

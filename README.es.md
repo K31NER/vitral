@@ -20,7 +20,7 @@ sobre el fondo, también con Wallpaper Engine, y las carpetas se agrupan como en
 nativo, escrito en Rust y dibujado sin navegador: solo se redibuja cuando cambia lo que enseña.
 
 <p align="center">
-  <img src="capturas/escritorio.png" width="760" alt="Reloj Píxel, un grupo de carpetas abierto y los widgets Clima, Música, Pendientes, Puertos, Calendario, Cuenta atrás y Equipo">
+  <img src="capturas/escritorio.png" width="760" alt="Reloj Píxel, un grupo de carpetas abierto y los widgets Clima, Música, Pendientes, Puertos, Calendario, Cuenta atrás, Equipo, Limpieza y Sonido">
 </p>
 
 ## Qué hace
@@ -80,17 +80,21 @@ nativo, escrito en Rust y dibujado sin navegador: solo se redibuja cuando cambia
 
 ![Alarma, temporizador, cronómetro y el aviso al sonar](capturas/funciones.png)
 
-![Los cuatro estilos de grupo](capturas/grupos.png)
+![Los cuatro estilos de grupo y los grupos compactos: con nombre, sin él, con carpeta de línea y con otros bordes](capturas/grupos.png)
 
 ![Los estilos de Pendientes, Puertos y Equipo](capturas/widgets.png)
 
 ![Los estilos de Calendario, Música, Clima y Cuenta atrás](capturas/widgets-dia.png)
+
+![Los estilos de Limpieza, Proyectos, Sonido y Bandeja](capturas/widgets-trabajo.png)
 
 | Panel | Ajustes del reloj |
 |---|---|
 | ![Inicio del panel](capturas/panel-inicio.png) | ![Ajustes del reloj](capturas/panel-funciones.png) |
 | **Ajustes de un widget** | **Selector de color** |
 | ![Ajustes de Pendientes](capturas/panel-widget.png) | ![Selector de color](capturas/panel-color.png) |
+| **Ajustes de un grupo** | **Ajustes de Limpieza** |
+| ![Ajustes de un grupo](capturas/panel-grupo.png) | ![Ajustes de Limpieza](capturas/panel-limpieza.png) |
 
 ## Instalación
 
