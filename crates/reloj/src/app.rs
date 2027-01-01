@@ -9,11 +9,13 @@ mod menu;
 use crate::{
     clima::segundos,
     iconos, imagen,
+    mesa::Mesa,
     musica::Escucha,
     ocultar,
     pintor::{Dibujo, Foto, Lienzo, Mascota, Pintor},
-    sistema,
+    sistema, soltar,
     tiempo::ms_hasta_minuto,
+    trabajo::{self, Hecho},
 };
 use avisos::aviso;
 use std::{
@@ -22,7 +24,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::Arc,
-    time::{Instant, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use vitral_nucleo::*;
 use windows::Win32::Foundation::*;
@@ -63,6 +65,11 @@ const MSJ_MUSICA: u32 = WM_APP + 10;
 const MSJ_ACEPTAR_NUEVA: u32 = WM_APP + 11;
 /// El panel pide probar la alarma.
 const MSJ_PROBAR: u32 = WM_APP + 12;
+/// Ha acabado algo de Limpieza o de Proyectos.
+const MSJ_TRABAJO: u32 = WM_APP + 13;
+const MSJ_SONIDO: u32 = WM_APP + 14;
+/// Algo entra (1), se va (0) o se suelta (2) en la Bandeja.
+const MSJ_SOLTAR: u32 = WM_APP + 15;
 
 const T_MINUTO: usize = 1;
 const T_PASEO: usize = 2;
@@ -81,6 +88,7 @@ const T_COLOR: usize = 11;
 
 const PASEO_MS: f32 = 900.0;
 const PUERTOS_MS: u32 = 10_000;
+const REPOS_CADA: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Que {
@@ -206,6 +214,14 @@ struct App {
     /// Último minuto en el que se miraron las alarmas.
     visto: i64,
     sonando: Option<funciones::Sonando>,
+    mesa: Option<Mesa>,
+    /// De qué carpeta son los restos y los proyectos que se enseñan.
+    restos_de: Option<PathBuf>,
+    repos_de: Option<PathBuf>,
+    repos_cuando: Option<Instant>,
+    mirando_repos: bool,
+    /// Cuándo se preguntó si borrar, para que un doble clic no conteste.
+    preguntado: Option<Instant>,
     /// Archivo dañado del que falta avisar.
     roto: Option<PathBuf>,
 }
@@ -227,6 +243,19 @@ thread_local! {
     /// Ventana para escribir un pendiente o una fecha.
     static NUEVA: Cell<Option<HWND>> = const { Cell::new(None) };
     static ES_FECHA: Cell<bool> = const { Cell::new(false) };
+}
+
+#[derive(Clone, Copy)]
+struct Desliza {
+    v: HWND,
+    zona: Rect,
+    canal: usize,
+    de_pie: bool,
+}
+thread_local! {
+    static DESLIZA: Cell<Option<Desliza>> = const { Cell::new(None) };
+    /// Lo que había bajo el ratón al pulsar.
+    static PULSADO: Cell<Option<Accion>> = const { Cell::new(None) };
 }
 
 /// Usa la aplicación; si ya está en uso (un mensaje que entra a mitad de otro) devuelve `None`.
@@ -299,6 +328,20 @@ fn en_madre(v: HWND, x: i32, y: i32) -> (i32, i32) {
     (p.x, p.y)
 }
 
+/// Si otra ventana ocupa la pantalla entera y el escritorio no se ve.
+fn tapado() -> bool {
+    unsafe {
+        let v = GetForegroundWindow();
+        if v.is_invalid() || vista_iconos().is_ok_and(|i| GetAncestor(i, GA_ROOT) == v) {
+            return false;
+        }
+        let (mut r, g) = (RECT::default(), area());
+        let _ = GetWindowRect(v, &mut r);
+        let (x, y) = (r.left as f32, r.top as f32);
+        IsZoomed(v).as_bool() || (x <= g.x && y <= g.y && r.right as f32 >= g.x + g.w && r.bottom as f32 >= g.y + g.h)
+    }
+}
+
 /// El color de énfasis elegido en Windows.
 fn color_de_windows() -> Option<u32> {
     use windows::Win32::System::Registry::*;
@@ -357,8 +400,9 @@ impl App {
             }
             Que::Grupo(id) => {
                 let g = self.grupos.de(id).cloned().unwrap_or_default();
-                let (e, z) = componer_grupo(g.estilo, &g.nombre, &self.existentes(&g));
-                (e, z, vec![])
+                let dentro = self.existentes(&g);
+                let (e, z) = componer_cerrado(&g, &dentro);
+                (if g.compacto { con_bordes(e, self.ajustes.bordes) } else { e }, z, vec![])
             }
             Que::Capsula => {
                 let (e, z) = componer_capsula(&self.partes(), self.ajustes.en_pila());
@@ -367,7 +411,8 @@ impl App {
             Que::Otro(c) => {
                 let (e, z) = componer_widget(c, self.otros.de(c), self.abierto(c), &self.info);
                 let (zonas, acciones) = z.into_iter().unzip();
-                (e, zonas, acciones)
+                let compacto = self.otros.de(c).compacto && !self.abierto(c);
+                (if compacto { con_bordes(e, self.ajustes.bordes) } else { e }, zonas, acciones)
             }
         }
     }
@@ -498,8 +543,12 @@ impl App {
         let (Some(r), Some(bytes)) = (r, &self.caratula) else { return };
         let lado = (r.w * escala).round().max(1.0);
         let musica = self.otros.de(Cual::Musica);
-        let circulo = musica.estilo == 2 || (musica.compacto && !self.abierto(Cual::Musica));
-        let radio = if circulo { lado / 2.0 } else { 14.0 * escala };
+        let radio = match musica.estilo {
+            _ if musica.compacto && !self.abierto(Cual::Musica) => f32::from(self.ajustes.bordes) * escala,
+            2 => lado / 2.0,
+            _ => 14.0 * escala,
+        }
+        .min(lado / 2.0);
         let clave = (vec![self.version.to_string(), radio.to_string()], lado as i32);
         if self.widgets[i].imagenes.clave != clave {
             let imagen = self.pintor.leer_cuadrada(bytes, lado as u32, radio).ok();
@@ -723,6 +772,114 @@ impl App {
         std::mem::replace(&mut self.info.clima, dato.clone()) != dato
     }
 
+    fn raiz(&self) -> PathBuf {
+        match self.ajustes.carpeta_proyectos.trim() {
+            "" => self.lugares.first().cloned().unwrap_or_default(),
+            c => c.into(),
+        }
+    }
+
+    /// La primera vez, o si se elige otra carpeta, mide; después solo cuando se pide.
+    fn revisar_limpieza(&mut self) {
+        let raiz = self.raiz();
+        if !self.otros.de(Cual::Limpieza).visible || self.restos_de.as_ref() == Some(&raiz) {
+            return;
+        }
+        let m: Medida = leer_toml(&self.datos, "limpieza").unwrap_or_default().0;
+        if Path::new(&m.de) != raiz {
+            return self.medir();
+        }
+        self.info.restos = m.restos.into_iter().filter(|r| r.bytes > 0 && Path::new(&r.ruta).is_dir()).collect();
+        self.info.borra = None;
+        self.restos_de = Some(raiz);
+    }
+    fn medir(&mut self) {
+        if self.info.limpiando.is_some() {
+            return;
+        }
+        let raiz = self.raiz();
+        self.restos_de = Some(raiz.clone());
+        (self.info.limpiando, self.info.borra) = (Some("Midiendo…"), None);
+        trabajo::aparte(self.vigia, MSJ_TRABAJO, true, move || Hecho::Medido(trabajo::medir(&raiz)));
+    }
+    fn borrar(&mut self) {
+        let Some(b) = self.info.borra.take() else { return };
+        let suyo = |i: &usize| b == Borra::Todo || b == Borra::Uno(*i);
+        let sucios = self.info.restos.iter().enumerate().filter(|(i, r)| suyo(i) && r.bytes > 0);
+        let rutas = sucios.map(|(_, r)| (r.nombre.clone(), r.ruta.clone())).collect();
+        self.info.limpiando = Some("Borrando…");
+        trabajo::aparte(self.vigia, MSJ_TRABAJO, false, move || trabajo::borrar(rutas));
+    }
+
+    /// Mira los repositorios cada pocos minutos, y solo con el escritorio a la vista.
+    fn revisar_proyectos(&mut self) {
+        let raiz = self.raiz();
+        let otra = self.repos_de.as_ref() != Some(&raiz);
+        let toca = otra || (self.repos_cuando.is_none_or(|c| c.elapsed() >= REPOS_CADA) && !tapado());
+        if !self.otros.de(Cual::Proyectos).visible || self.mirando_repos || !toca {
+            return;
+        }
+        if otra {
+            self.info.proyectos.clear();
+        }
+        self.mirando_repos = true;
+        self.repos_de = Some(raiz.clone());
+        trabajo::aparte(self.vigia, MSJ_TRABAJO, !otra, move || Hecho::Repos(trabajo::repos(&raiz)));
+    }
+
+    /// Apunta lo que han acabado los hilos. Devuelve lo que no se ha podido borrar.
+    fn recoger_trabajo(&mut self) -> Vec<String> {
+        let mut mal = vec![];
+        for h in trabajo::hechos() {
+            match h {
+                Hecho::Repos(v) => {
+                    let abierto = self.info.proyecto.and_then(|i| self.info.proyectos.get(i)).map(|p| p.ruta.clone());
+                    self.info.proyecto = abierto.and_then(|r| v.iter().position(|p| p.ruta == r));
+                    self.info.proyectos = v;
+                    self.mirando_repos = false;
+                    self.repos_cuando = Some(Instant::now());
+                    continue;
+                }
+                Hecho::Medido(v) => self.info.restos = v,
+                Hecho::Borrado(v, fallos) => {
+                    for (ruta, bytes) in v {
+                        self.info.restos.iter_mut().filter(|r| r.ruta == ruta).for_each(|r| r.bytes = bytes);
+                    }
+                    mal = fallos;
+                }
+            }
+            self.info.limpiando = None;
+            let de = self.restos_de.clone().unwrap_or_default().to_string_lossy().into_owned();
+            let _ = guardar_toml(&self.datos, "limpieza", &Medida { de, restos: self.info.restos.clone() });
+        }
+        mal
+    }
+
+    /// Escucha el sonido solo mientras se enseña.
+    fn revisar_sonido(&mut self) {
+        let quiere = self.otros.de(Cual::Sonido).visible;
+        if quiere && self.mesa.is_none() {
+            self.mesa = Some(Mesa::nueva(self.vigia, MSJ_SONIDO));
+        } else if !quiere {
+            self.mesa = None;
+            self.info.sonido = Sonido::default();
+        }
+    }
+    fn poner_volumen(&mut self, canal: usize, v: u8) {
+        let (Some(m), Some(c)) = (&self.mesa, self.info.sonido.canales.get_mut(canal)) else { return };
+        if (c.volumen, c.mudo) != (v, false) {
+            (c.volumen, c.mudo) = (v, false);
+            m.volumen(canal, &c.nombre, v);
+        }
+    }
+    fn guardar_bandeja(&mut self, cambio: impl FnOnce(&mut Bandeja)) {
+        if let Ok((b, roto)) = Bandeja::cambiar(&self.datos, cambio) {
+            self.info.bandeja = b.archivos;
+            self.info.sobre_ficha = None;
+            self.roto = roto.or(self.roto.take());
+        }
+    }
+
     /// Mira los puertos si se enseñan. Devuelve si han cambiado.
     fn revisar_puertos(&mut self) -> bool {
         if !self.otros.de(Cual::Puertos).visible {
@@ -872,6 +1029,11 @@ fn crear_widget(que: Que) -> Option<HWND> {
         }
         a.widgets.push(w)
     });
+    if que == Que::Otro(Cual::Bandeja)
+        && let Some(vigia) = con(|a| a.vigia)
+    {
+        let _ = soltar::admitir(v, vigia, MSJ_SOLTAR);
+    }
     Some(v)
 }
 
@@ -894,6 +1056,9 @@ fn refrescar(recolocar: bool) {
         a.revisar_dia();
         a.revisar_musica();
         a.revisar_clima();
+        a.revisar_limpieza();
+        a.revisar_proyectos();
+        a.revisar_sonido();
         quiero.extend(a.grupos.grupos.iter().filter(|g| !g.carpetas.is_empty()).map(|g| Que::Grupo(g.id)));
         // De la cápsula se ocupa `funciones`
         let vale = |w: &Widget| {
@@ -908,6 +1073,9 @@ fn refrescar(recolocar: bool) {
         return;
     };
     for w in sobran {
+        if w.que == Que::Otro(Cual::Bandeja) {
+            soltar::dejar_de_admitir(w.v);
+        }
         let _ = unsafe { DestroyWindow(w.v) };
     }
     for que in faltan {
@@ -978,6 +1146,10 @@ fn ajustar(v: HWND, recolocar: bool) {
             Que::Otro(Cual::Musica) => (g.x + 770.0 * k, g.y + 780.0 * k),
             Que::Otro(Cual::Clima) => (g.x + 1100.0 * k, g.y + 570.0 * k),
             Que::Otro(Cual::Cuenta) => (g.x + 770.0 * k, g.y + 570.0 * k),
+            Que::Otro(Cual::Limpieza) => (g.x + 800.0 * k, g.y + 330.0 * k),
+            Que::Otro(Cual::Proyectos) => (g.x + 1160.0 * k, g.y + 60.0 * k),
+            Que::Otro(Cual::Sonido) => (g.x + 1160.0 * k, g.y + 330.0 * k),
+            Que::Otro(Cual::Bandeja) => (g.x + 420.0 * k, g.y + 780.0 * k),
         };
         if nueva || recolocar || matches!(que, Que::Otro(_)) {
             Some((guardada.unwrap_or(inicial), false))
@@ -1105,6 +1277,10 @@ fn releer() {
             a.otros = w;
             a.roto = roto.or(a.roto.take());
         }
+        if let Ok((b, roto)) = Bandeja::leer(&a.datos) {
+            a.info.bandeja = b.archivos;
+            a.roto = roto.or(a.roto.take());
+        }
         if let Ok((p, roto)) = Pendientes::leer(&a.datos) {
             a.info.tareas = p.tareas;
             a.roto = roto.or(a.roto.take());
@@ -1192,6 +1368,7 @@ fn minuto(vigia: HWND) {
     if con(|a| a.revisar_clima()) == Some(true) {
         actualizar(Cual::Clima);
     }
+    con(|a| a.revisar_proyectos());
     let reloj = con(|a| {
         let w = a.widgets.iter().find(|w| w.que == Que::Reloj)?;
         Some((w.v, a.posicion_guardada(Que::Reloj)))
@@ -1441,6 +1618,9 @@ fn desplegar(c: Cual, si: bool) {
         if c == Cual::Calendario && !si {
             a.info.mes = 0;
         }
+        if c == Cual::Limpieza {
+            a.info.borra = None;
+        }
         r
     });
     actualizar(c);
@@ -1538,6 +1718,187 @@ fn hacer(a: Accion, v: HWND) {
             }
         }
         Accion::CerrarPuerto(p) => cerrar_puerto(p),
+        Accion::Medir => {
+            con(|a| a.medir());
+            actualizar(Cual::Limpieza);
+        }
+        Accion::VerResto(i) => {
+            let ruta = con(|a| a.info.restos.get(i).map(|r| r.ruta.clone())).flatten();
+            if let Some(p) = ruta.as_deref().and_then(|r| Path::new(r).parent()?.to_str()) {
+                abrir_ruta(p);
+            }
+        }
+        Accion::Borrar(b) => {
+            con(|a| (a.info.borra, a.preguntado) = (Some(b), Some(Instant::now())));
+            actualizar(Cual::Limpieza);
+        }
+        Accion::BorrarSi => {
+            con(|a| {
+                let pausa = Duration::from_millis(unsafe { GetDoubleClickTime() } as u64);
+                if a.preguntado.is_some_and(|p| p.elapsed() > pausa) {
+                    a.borrar();
+                }
+            });
+            actualizar(Cual::Limpieza);
+        }
+        Accion::BorrarNo => {
+            con(|a| a.info.borra = None);
+            actualizar(Cual::Limpieza);
+        }
+        Accion::Proyecto(i) => {
+            con(|a| a.info.proyecto = if a.info.proyecto == Some(i) { None } else { Some(i) });
+            actualizar(Cual::Proyectos);
+        }
+        Accion::Otro => {
+            con(|a| a.info.retomar = (a.info.retomar + 1) % a.info.proyectos.len().max(1));
+            actualizar(Cual::Proyectos);
+        }
+        Accion::Ir(i, donde) => {
+            let Some(Some(ruta)) = con(|a| a.info.proyectos.get(i).map(|p| p.ruta.clone())) else { return };
+            if donde == Ir::Carpeta {
+                return abrir_ruta(&ruta);
+            }
+            if let Err(t) = trabajo::abrir(&ruta, donde) {
+                aviso(t);
+            }
+        }
+        // Se pone al pulsar, no al soltar
+        Accion::Volumen { .. } => {}
+        Accion::Subir(n) => {
+            con(|a| {
+                let v = a.info.sonido.canales.first().map_or(0, |c| c.volumen as i32);
+                a.poner_volumen(0, (v + n as i32).clamp(0, 100) as u8);
+                a.pintar(v_de(a, Cual::Sonido)?).ok()
+            });
+        }
+        Accion::Silenciar(i) => {
+            con(|a| {
+                if let (Some(m), Some(c)) = (&a.mesa, a.info.sonido.canales.get(i)) {
+                    m.silenciar(i, &c.nombre);
+                }
+            });
+        }
+        Accion::Salida(i) => {
+            con(|a| a.mesa.iter().for_each(|m| m.salida(i)));
+        }
+        Accion::Archivo(i) => {
+            if let Some(Some(r)) = con(|a| a.info.bandeja.get(i).cloned()) {
+                abrir_ruta(&r);
+            }
+        }
+        Accion::Archivos => {}
+        Accion::QuitarArchivo(i) => {
+            let r = con(|a| a.info.bandeja.get(i).cloned()).flatten();
+            con(|a| a.guardar_bandeja(|b| b.archivos.retain(|x| Some(x) != r.as_ref())));
+            actualizar(Cual::Bandeja);
+        }
+        Accion::Vaciar => {
+            con(|a| a.guardar_bandeja(|b| b.archivos.clear()));
+            actualizar(Cual::Bandeja);
+        }
+    }
+}
+
+fn v_de(a: &App, c: Cual) -> Option<HWND> {
+    a.widgets.iter().find(|w| w.que == Que::Otro(c)).map(|w| w.v)
+}
+
+/// Como con doble clic.
+fn abrir_ruta(ruta: &str) {
+    let nombre = ruta.rsplit('\\').next().unwrap_or(ruta);
+    if !Path::new(ruta).exists() {
+        return aviso(&format!("«{nombre}» ya no está ahí."));
+    }
+    if std::env::current_exe().and_then(|yo| Command::new(yo).arg("--abrir").arg(ruta).spawn()).is_err() {
+        aviso(&format!("No se ha podido abrir «{nombre}»."));
+    }
+}
+
+/// Lo que hay en (x, y) de la ventana, y su zona ya a escala.
+fn accion_en(v: HWND, x: f32, y: f32) -> Option<(Accion, Rect, usize)> {
+    con(|a| {
+        if a.volando(v) {
+            return None;
+        }
+        let w = a.widgets.iter().find(|w| w.v == v)?;
+        let k = w.escala;
+        let i = w.zonas.iter().position(|z| z.contiene(x / k, y / k))?;
+        let z = w.zonas[i];
+        Some((*w.acciones.get(i)?, Rect::new(z.x * k, z.y * k, z.w * k, z.h * k), i))
+    })?
+}
+
+fn deslizar(x: f32, y: f32) {
+    let Some(d) = DESLIZA.get() else { return };
+    con(|a| {
+        // El tirador también va a escala
+        let k = a.widget(d.v).map_or(1.0, |w| w.escala);
+        let z = Rect::new(d.zona.x / k, d.zona.y / k, d.zona.w / k, d.zona.h / k);
+        a.poner_volumen(d.canal, volumen_en(&z, x / k, y / k, d.de_pie));
+        let _ = a.pintar(d.v);
+    });
+}
+
+/// La rueda del ratón sobre Sonido: el programa que haya debajo o, si no, el general.
+fn rodar(v: HWND, arriba: bool, x: f32, y: f32) -> bool {
+    if con(|a| a.widget(v).is_some_and(|w| w.que == Que::Otro(Cual::Sonido))) != Some(true) {
+        return false;
+    }
+    let canal = match accion_en(v, x, y) {
+        Some((Accion::Volumen { canal, .. } | Accion::Silenciar(canal), ..)) => canal,
+        _ => 0,
+    };
+    con(|a| {
+        let Some(c) = a.info.sonido.canales.get(canal) else { return };
+        let n = (c.volumen as i32 + if arriba { 5 } else { -5 }).clamp(0, 100);
+        a.poner_volumen(canal, n as u8);
+        let _ = a.pintar(v);
+    });
+    true
+}
+
+/// Arrastra fuera lo que se pulsó en la Bandeja. Dice si era suyo.
+fn llevar_fuera(v: HWND) -> bool {
+    let archivos = con(|a| match PULSADO.get() {
+        Some(Accion::Archivo(i)) => a.info.bandeja.get(i).cloned().into_iter().collect(),
+        Some(Accion::Archivos) => a.info.bandeja.clone(),
+        _ => vec![],
+    });
+    let archivos = archivos.unwrap_or_default();
+    if archivos.is_empty() {
+        return false;
+    }
+    PULSADO.set(None);
+    ARRASTRE.set(None);
+    let _ = unsafe { ReleaseCapture() };
+    let quedan: Vec<String> = archivos.into_iter().filter(|a| Path::new(a).exists()).collect();
+    if quedan.is_empty() {
+        aviso("Ese archivo ya no está ahí.");
+    } else {
+        let _ = soltar::llevar(v, &quedan);
+    }
+    true
+}
+
+/// Marca la ficha del Cajón que está bajo el ratón.
+fn sobre_ficha(v: HWND, punto: Option<(f32, f32)>) {
+    if con(|a| a.widget(v).is_some_and(|w| w.que == Que::Otro(Cual::Bandeja))) != Some(true) {
+        return;
+    }
+    let i = match punto.and_then(|(x, y)| accion_en(v, x, y)) {
+        Some((Accion::Archivo(i) | Accion::QuitarArchivo(i), ..)) => Some(i),
+        _ => None,
+    };
+    con(|a| {
+        if a.info.sobre_ficha != i {
+            a.info.sobre_ficha = i;
+            if a.otros.de(Cual::Bandeja).estilo == 1 && !a.volando(v) {
+                let _ = a.pintar(v);
+            }
+        }
+    });
+    if i.is_some() {
+        avisos::avisar_al_salir(v);
     }
 }
 
@@ -1811,19 +2172,37 @@ extern "system" fn proceso_widget(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
             WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
             WM_LBUTTONDOWN => {
                 avisos::cerrar_menu();
+                let (x, y) = punto(l);
+                let a = accion_en(v, x, y);
+                PULSADO.set(a.map(|a| a.0));
+                if let Some((Accion::Volumen { canal, de_pie }, zona, _)) = a {
+                    DESLIZA.set(Some(Desliza { v, zona, canal, de_pie }));
+                    SetCapture(v);
+                    deslizar(x, y);
+                    return LRESULT(0);
+                }
                 if let Some(Some((x, y))) = con(|a| a.widget(v).map(|w| (w.x, w.y))) {
                     ARRASTRE.set(Some(Arrastre { v, cursor: cursor(), x, y, movido: false }));
                     SetCapture(v);
                 }
             }
             WM_MOUSEMOVE => {
+                if DESLIZA.get().is_some_and(|d| d.v == v) {
+                    let (x, y) = punto(l);
+                    deslizar(x, y);
+                    return LRESULT(0);
+                }
                 if ARRASTRE.get().is_none() {
-                    sobre_pausa(v, Some(((l.0 & 0xffff) as i16 as f32, (l.0 >> 16 & 0xffff) as i16 as f32)));
+                    sobre_pausa(v, Some(punto(l)));
+                    sobre_ficha(v, Some(punto(l)));
                 }
                 if let Some(mut a) = ARRASTRE.get().filter(|a| a.v == v) {
                     let c = cursor();
                     let (dx, dy) = (c.x - a.cursor.x, c.y - a.cursor.y);
                     if !a.movido && dx.abs().max(dy.abs()) < 6 {
+                        return LRESULT(0);
+                    }
+                    if !a.movido && llevar_fuera(v) {
                         return LRESULT(0);
                     }
                     let fijo = con(|p| match p.widget(v).map(|w| w.que) {
@@ -1857,29 +2236,58 @@ extern "system" fn proceso_widget(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRES
                 }
             }
             WM_LBUTTONUP => {
+                if DESLIZA.take().is_some() {
+                    let _ = ReleaseCapture();
+                    actualizar_sonido();
+                    return LRESULT(0);
+                }
                 let a = ARRASTRE.take();
                 let _ = ReleaseCapture();
                 match a.filter(|a| a.v == v) {
-                    Some(a) if a.movido => soltar(v),
+                    Some(a) if a.movido => soltar_widget(v),
                     Some(_) => clic(v, l),
                     None => {}
                 }
             }
             // Otra ventana se quedó con el ratón a mitad del arrastre
             WM_CAPTURECHANGED => {
+                DESLIZA.set(None);
                 if ARRASTRE.take().is_some_and(|a| a.v == v && a.movido) {
-                    soltar(v);
+                    soltar_widget(v);
                 }
             }
             WM_RBUTTONUP => menu_widget(v),
-            WM_MOUSELEAVE => sobre_pausa(v, None),
+            WM_MOUSELEAVE => {
+                sobre_pausa(v, None);
+                sobre_ficha(v, None);
+            }
+            WM_MOUSEWHEEL => {
+                let (x, y) = punto(l);
+                let mut p = POINT { x: x as i32, y: y as i32 };
+                let _ = ScreenToClient(v, &mut p);
+                if !rodar(v, (w.0 >> 16) as i16 > 0, p.x as f32, p.y as f32) {
+                    return DefWindowProcW(v, m, w, l);
+                }
+            }
             _ => return DefWindowProcW(v, m, w, l),
         }
         LRESULT(0)
     }
 }
 
-fn soltar(v: HWND) {
+fn punto(l: LPARAM) -> (f32, f32) {
+    ((l.0 & 0xffff) as i16 as f32, (l.0 >> 16 & 0xffff) as i16 as f32)
+}
+
+fn actualizar_sonido() {
+    // Mientras se mueve un tirador manda el ratón
+    if DESLIZA.get().is_none() {
+        con(|a| a.info.sonido = a.mesa.as_ref().map(Mesa::ultimo).unwrap_or_default());
+        actualizar(Cual::Sonido);
+    }
+}
+
+fn soltar_widget(v: HWND) {
     if con(|a| a.widget(v).is_some_and(|w| w.que == Que::Capsula)) == Some(true) {
         olvidar_pulsaciones();
         return funciones::soltar_capsula();
@@ -1910,7 +2318,7 @@ fn soltar(v: HWND) {
 }
 
 fn clic(v: HWND, l: LPARAM) {
-    let (x, y) = ((l.0 & 0xffff) as i16 as f32, (l.0 >> 16 & 0xffff) as i16 as f32);
+    let (x, y) = punto(l);
     olvidar_pulsaciones();
     match con(|a| a.widget(v).map(|w| w.que)).flatten() {
         Some(Que::Reloj) => {
@@ -2083,7 +2491,7 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                 SetTimer(Some(v), w.0, 50, None);
             }
             MSJ_RELEER | MSJ_SALIR | MSJ_PANEL | MSJ_SITIO | MSJ_BANDEJA | MSJ_CERRAR_ABIERTO | MSJ_CERRAR_NUEVA
-            | MSJ_CLIMA | MSJ_MUSICA | MSJ_ACEPTAR_NUEVA | MSJ_PROBAR
+            | MSJ_CLIMA | MSJ_MUSICA | MSJ_ACEPTAR_NUEVA | MSJ_PROBAR | MSJ_TRABAJO | MSJ_SONIDO | MSJ_SOLTAR
                 if ocupada() =>
             {
                 let _ = PostMessageW(Some(v), m, w, l);
@@ -2189,6 +2597,25 @@ extern "system" fn proceso_vigia(v: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESU
                 con(|a| a.oir());
                 actualizar(Cual::Musica);
             }
+            MSJ_TRABAJO => {
+                let mal = con(|a| a.recoger_trabajo()).unwrap_or_default();
+                actualizar(Cual::Limpieza);
+                actualizar(Cual::Proyectos);
+                // Si mientras tanto se eligió otra carpeta
+                con(|a| a.revisar_proyectos());
+                if !mal.is_empty() {
+                    aviso(&format!("Algo está usando {}: no se ha borrado. Cierra lo que lo use.", mal.join(", ")));
+                }
+            }
+            MSJ_SONIDO => actualizar_sonido(),
+            MSJ_SOLTAR => {
+                con(|a| a.info.soltando = w.0 == 1);
+                let v = soltar::recoger();
+                if !v.is_empty() {
+                    con(|a| a.guardar_bandeja(|b| b.anadir(v)));
+                }
+                actualizar(Cual::Bandeja);
+            }
             MSJ_PROBAR => {
                 let hora = con(|a| hora_completa(ahora().hora, ahora().minuto, a.ajustes.h24));
                 funciones::suena(Funcion::Alarma, hora.unwrap_or_default(), 0);
@@ -2248,6 +2675,7 @@ pub fn iniciar(lugares: Vec<PathBuf>, datos: PathBuf) -> Result<()> {
         let (otros, otros_rotos) = Widgets::leer(&datos).unwrap_or_default();
         let (pendientes, tareas_rotas) = Pendientes::leer(&datos).unwrap_or_default();
         let (fechas, fechas_rotas) = Fechas::leer(&datos, hoy()).unwrap_or_default();
+        let (archivos, bandeja_rota) = Bandeja::leer(&datos).unwrap_or_default();
         let (funciones, funciones_rotas) = Funciones::leer(&datos).unwrap_or_default();
         let mut app = App {
             vigia,
@@ -2256,7 +2684,13 @@ pub fn iniciar(lugares: Vec<PathBuf>, datos: PathBuf) -> Result<()> {
             ajustes,
             grupos,
             otros,
-            info: Datos { tareas: pendientes.tareas, hoy: hoy(), fechas, ..Default::default() },
+            info: Datos {
+                tareas: pendientes.tareas,
+                hoy: hoy(),
+                fechas,
+                bandeja: archivos.archivos,
+                ..Default::default()
+            },
             escuchas: vec![],
             desplegado: Default::default(),
             widgets: vec![],
@@ -2283,7 +2717,15 @@ pub fn iniciar(lugares: Vec<PathBuf>, datos: PathBuf) -> Result<()> {
             cuerpo: None,
             visto: funciones::minuto_local(),
             sonando: None,
-            roto: (roto.or(grupos_rotos).or(otros_rotos).or(tareas_rotas).or(fechas_rotas)).or(funciones_rotas),
+            mesa: None,
+            restos_de: None,
+            repos_de: None,
+            repos_cuando: None,
+            mirando_repos: false,
+            preguntado: None,
+            roto: (roto.or(grupos_rotos).or(otros_rotos).or(tareas_rotas).or(fechas_rotas))
+                .or(funciones_rotas)
+                .or(bandeja_rota),
             datos,
         };
         app.revisar_fondo();

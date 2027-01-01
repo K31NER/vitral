@@ -218,7 +218,7 @@ fn trazos_svg(s: &mut String, trazos: &[Trazo], detalle: u32) {
     let estilo = |relleno: bool, grosor: f32, c: Color| {
         let (c, a) = pinta(c);
         if relleno {
-            format!(r#"fill="{c}" fill-opacity="{a}""#)
+            format!(r#"fill="{c}" fill-opacity="{a}" fill-rule="evenodd""#)
         } else {
             format!(
                 r#"fill="none" stroke="{c}" stroke-opacity="{a}" stroke-width="{grosor}" stroke-linecap="round" stroke-linejoin="round""#

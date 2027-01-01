@@ -99,7 +99,7 @@ export component Principal inherits Window {
     default-font-family: "Segoe UI Variable Text";
     default-font-size: 13.5px;
     width: 400px;
-    height: root.pagina != "widget" ? 664px : root.pagina-otro == "clima" ? 652px : root.pagina-otro == "musica" ? 702px : 602px;
+    height: root.pagina == "inicio" ? 704px : root.pagina != "widget" ? 664px : root.pagina-otro == "clima" || root.pagina-otro == "limpieza" || root.pagina-otro == "proyectos" ? 652px : root.pagina-otro == "musica" ? 702px : 602px;
 
     // inicio, reloj, mascota, widget, grupos, grupo
     in-out property <string> pagina: "inicio";
@@ -133,6 +133,11 @@ export component Principal inherits Window {
     in property <[Carpeta]> carpetas;
     in property <[Carpeta]> accesos;
     in property <bool> grupo-accesos;
+    in property <bool> grupo-compacto;
+    in property <bool> grupo-con-nombre;
+    in property <bool> grupo-linea;
+    in property <image> grupo-icono;
+    in property <image> grupo-icono-linea;
 
     // Reloj y widgets con el mismo color
     in property <bool> detalle-comun: true;
@@ -155,6 +160,7 @@ export component Principal inherits Window {
     in-out property <string> eligiendo;
     in property <string> pagina-otro;
     in property <string> ciudad;
+    in property <string> carpeta;
     in property <bool> animaciones;
     in property <bool> funciones;
     in property <int> lado;
@@ -166,6 +172,7 @@ export component Principal inherits Window {
     in property <string> sonidos-nota;
     in property <string> oyendo;
     in property <int> volumen;
+    in property <int> bordes;
     in property <int> posponer;
     callback elegir-sonido(string);
     callback oir(string);
@@ -284,6 +291,16 @@ export component Principal inherits Window {
                     seguir => { root.eligiendo = ""; root.pintar("windows", root.color-windows); }
                     pintar(c) => { root.eligiendo = ""; root.pintar("todos", c); }
                     elegir => { root.elegir-color("todos", root.detalle); }
+                }
+                Fila {
+                    height: 46px;
+                    titulo: "Bordes del compacto"; nota: root.bordes == 0 ? "Cuadrado" : root.bordes >= 32 ? "Círculo" : root.bordes + " px";
+                    HorizontalLayout {
+                        spacing: 10px;
+                        VerticalLayout { alignment: center; Rectangle { width: 13px; height: 13px; border-width: 1.3px; border-color: Tema.tenue; } }
+                        Barra { etiqueta: "Bordes del compacto"; valor: root.bordes; minimo: 0; maximo: 32; paso: 1; cambiar(v) => { root.cambiar("bordes", v); } }
+                        VerticalLayout { alignment: center; Rectangle { width: 14px; height: 14px; border-radius: 7px; border-width: 1.3px; border-color: Tema.tenue; } }
+                    }
                 }
                 Fila {
                     titulo: "Iniciar con Windows";
@@ -585,6 +602,11 @@ export component Principal inherits Window {
                     titulo: "Pausar desde el círculo"; nota: "Tocando el botón pequeño, sin abrirlo";
                     Interruptor { etiqueta: "Pausar desde el círculo"; marcado: root.otro-pausa; pulsado => { root.cambiar-otro(root.pagina-otro, "pausa", root.otro-pausa ? "0" : "1"); } }
                 }
+                if root.pagina-otro == "limpieza" || root.pagina-otro == "proyectos": Fila {
+                    height: 50px;
+                    titulo: "Carpeta de tus proyectos"; nota: root.carpeta;
+                    Boton { texto: "Elegir"; pulsado => { root.cambiar("carpeta", ""); } }
+                }
                 if root.pagina-otro == "clima": Fila {
                     height: 50px;
                     titulo: "Ciudad"; nota: "Es lo único que se envía a internet";
@@ -646,6 +668,60 @@ export component Principal inherits Window {
                         horizontal-stretch: 1; min-width: 0px; preferred-width: 0px;
                         imagen: e.imagen; nombre: e.nombre; marcado: i == root.grupo-estilo;
                         pulsado => { root.cambiar-grupo("estilo", i); }
+                    }
+                }
+                Rectangle {
+                    height: 54px; border-radius: 11px; background: Tema.tarjeta;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 12px; spacing: 12px;
+                        VerticalLayout {
+                            alignment: center; horizontal-stretch: 1;
+                            Texto { text: "Modo compacto"; }
+                            Texto { text: "Un círculo en vez de su estilo"; color: Tema.tenue; font-size: 12px; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Interruptor { etiqueta: "Modo compacto"; marcado: root.grupo-compacto; pulsado => { root.cambiar-grupo("compacto", ""); } }
+                        }
+                    }
+                }
+                if root.grupo-compacto: Rectangle {
+                    height: 54px; border-radius: 11px; background: Tema.tarjeta;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 12px; spacing: 12px;
+                        VerticalLayout {
+                            alignment: center; horizontal-stretch: 1;
+                            Texto { text: "Mostrar el nombre"; }
+                            Texto { text: "Debajo del círculo"; color: Tema.tenue; font-size: 12px; }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            Interruptor { etiqueta: "Mostrar el nombre"; marcado: root.grupo-con-nombre; pulsado => { root.cambiar-grupo("nombre-a-la-vista", ""); } }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 54px; border-radius: 11px; background: Tema.tarjeta;
+                    HorizontalLayout {
+                        padding-left: 12px; padding-right: 12px; spacing: 8px;
+                        VerticalLayout {
+                            alignment: center; horizontal-stretch: 1;
+                            Texto { text: "Icono"; }
+                            Texto { text: root.grupo-linea ? "De línea, con tu color" : "Carpeta"; color: Tema.tenue; font-size: 12px; }
+                        }
+                        for de-linea in [false, true]: VerticalLayout {
+                            alignment: center;
+                            Pulsable {
+                                width: 38px; height: 38px; border-radius: 19px;
+                                background: Tema.negro;
+                                border-width: 2px;
+                                border-color: root.grupo-linea == de-linea ? Tema.tinta : self.encima ? #ffffff4d : transparent;
+                                etiqueta: de-linea ? "Icono de línea" : "Icono de carpeta";
+                                marcable: true; marcado: root.grupo-linea == de-linea;
+                                pulsado => { root.cambiar-grupo("linea", de-linea ? "1" : "0"); }
+                                Image { width: 26px; height: 26px; image-fit: contain; source: de-linea ? root.grupo-icono-linea : root.grupo-icono; }
+                            }
+                        }
                     }
                 }
                 Rectangle {

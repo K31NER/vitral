@@ -4,12 +4,15 @@ mod app;
 mod clima;
 mod iconos;
 mod imagen;
+mod mesa;
 mod musica;
 mod ocultar;
 mod pintor;
 mod sistema;
+mod soltar;
 mod sonido;
 mod tiempo;
+mod trabajo;
 
 use std::path::PathBuf;
 use windows::Win32::Foundation::*;

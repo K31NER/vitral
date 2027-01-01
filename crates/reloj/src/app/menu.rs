@@ -63,6 +63,7 @@ pub fn armar(de: De) -> Option<(Menu, Vec<Orden>, u32)> {
                 let vuelve = if mezcla { "Todo vuelve al escritorio" } else { "Las carpetas vuelven al escritorio" };
                 let ops = vec![
                     estilo(),
+                    op(IconoMenu::Compacto, "Modo compacto", "", Some(g.compacto)),
                     op(IconoMenu::Candado, "Bloquear posición", "", Some(g.bloqueado)),
                     configurar("grupos"),
                     None,
@@ -75,7 +76,7 @@ pub fn armar(de: De) -> Option<(Menu, Vec<Orden>, u32)> {
                     _ => "carpetas",
                 };
                 let nota = format!("Estilo {} · {n} {carpetas}", g.estilo.nombre());
-                let ordenes = vec![Orden::Estilo, Orden::Bloquear, Orden::Configurar, Orden::Deshacer];
+                let ordenes = vec![Orden::Estilo, Orden::Compacto, Orden::Bloquear, Orden::Configurar, Orden::Deshacer];
                 (Cabecera::Grupo, g.nombre.clone(), nota, ops, ordenes)
             }
             De::Widget(Que::Otro(c)) => {
@@ -148,6 +149,7 @@ pub fn hacer(de: De, o: Orden) {
                     if let Some(g) = g.de_mut(id) {
                         match o {
                             Orden::Estilo => g.estilo = g.estilo.siguiente(),
+                            Orden::Compacto => g.compacto = !g.compacto,
                             _ => g.bloqueado = !g.bloqueado,
                         }
                     }

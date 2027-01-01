@@ -106,6 +106,20 @@ fn ejemplo(tareas: &[Tarea], fechas: &Fechas, ciudad: &str) -> Datos {
         cerrable: true,
         ..Default::default()
     };
+    let resto = |nombre: &str, lenguaje, mb: u64| Resto {
+        nombre: nombre.into(),
+        ruta: String::new(),
+        lenguaje,
+        bytes: mb << 20,
+    };
+    let repo = |nombre: &str, cambios, minutos| Proyecto {
+        nombre: nombre.into(),
+        rama: "main".into(),
+        cambios,
+        minutos,
+        ..Default::default()
+    };
+    let canal = |nombre: &str, volumen| Canal { nombre: nombre.into(), volumen, mudo: false };
     let inventadas = [t("Revisar el informe", false), t("Llamar al banco", false), t("Regar las plantas", true)];
     Datos {
         tareas: if tareas.is_empty() { inventadas.into() } else { tareas.into() },
@@ -132,6 +146,18 @@ fn ejemplo(tareas: &[Tarea], fechas: &Fechas, ciudad: &str) -> Datos {
             dias: vec![(dia(1), 22), (dia(2), 24), (dia(3), 19), (dia(4), 18)],
             ..Default::default()
         }),
+        restos: vec![
+            resto("tienda", Lenguaje::Rust, 6350),
+            resto("api", Lenguaje::JavaScript, 1843),
+            resto("tesis", Lenguaje::Python, 740),
+        ],
+        proyectos: vec![repo("tienda", 3, 20), repo("api", 0, 1500), repo("tesis", 12, 6000)],
+        sonido: Sonido {
+            canales: vec![canal("General", 70), canal("Música", 45), canal("Navegador", 80), canal("Juego", 30)],
+            salidas: vec!["Altavoces".into(), "Auriculares".into()],
+            salida: 0,
+        },
+        bandeja: ["informe.pdf", "foto.png", "logo.zip"].map(Into::into).into(),
         ..Default::default()
     }
 }
@@ -204,9 +230,10 @@ fn poner<T: Clone + PartialEq + 'static>(actual: ModelRc<T>, nuevas: Vec<T>, cam
 impl Estado {
     fn alto(&self, pagina: &str) -> f32 {
         match pagina {
-            "widget" if self.cual == Cual::Clima => 652.0,
+            "widget" if matches!(self.cual, Cual::Clima | Cual::Limpieza | Cual::Proyectos) => 652.0,
             "widget" if self.cual == Cual::Musica => 702.0,
             "widget" => 602.0,
+            "inicio" => 704.0,
             _ => 664.0,
         }
     }
@@ -424,7 +451,10 @@ impl Estado {
         ui.set_sigue_windows(a.color_windows);
 
         let datos = ejemplo(&self.tareas, &self.fechas, &a.ciudad);
-        let dibujo = |c, a: &AjusteWidget| svg(a_svg(&componer_widget(c, a, false, &datos).0, a.detalle, &[]));
+        let bordes = |e, compacto| if compacto { con_bordes(e, a.bordes) } else { e };
+        let dibujo = |c, a: &AjusteWidget| {
+            svg(a_svg(&bordes(componer_widget(c, a, false, &datos).0, a.compacto), a.detalle, &[]))
+        };
         let otros = Cual::TODOS
             .into_iter()
             .map(|c| {
@@ -450,10 +480,17 @@ impl Estado {
         poner(ui.get_otro_estilos(), estilos, |x| ui.set_otro_estilos(x));
         ui.set_pagina_otro(self.cual.clave().into());
         ui.set_ciudad(self.ciudad.as_ref().unwrap_or(&a.ciudad).as_str().into());
+        let carpeta = match a.carpeta_proyectos.as_str() {
+            "" => "El escritorio".to_string(),
+            c if c.chars().count() <= 34 => c.into(),
+            c => format!("…{}", c.chars().skip(c.chars().count() - 33).collect::<String>()),
+        };
+        ui.set_carpeta(carpeta.into());
         ui.set_funciones(a.funciones);
         ui.set_lado(a.lado as i32);
         ui.set_pila(a.pila);
         ui.set_volumen(a.volumen.into());
+        ui.set_bordes(a.bordes.into());
         ui.set_posponer(a.posponer.into());
         let (alarma, cuenta) = (a.nombre_sonido(Funcion::Alarma), a.nombre_sonido(Funcion::Temporizador));
         ui.set_sonidos_nota(format!("{alarma} y {cuenta}").into());
@@ -509,7 +546,7 @@ impl Estado {
         poner(ui.get_poses(), poses, |x| ui.set_poses(x));
         poner(ui.get_mascotas(), mascotas, |x| ui.set_mascotas(x));
 
-        let mini = |e: EstiloGrupo, nombre: &str, c: &[String]| svg(a_svg(&componer_grupo(e, nombre, c).0, 0, &[]));
+        let color = self.ajustes.detalle;
         let grupos = (self.grupos.grupos.iter())
             .map(|g| GrupoVista {
                 id: g.id as i32,
@@ -521,7 +558,7 @@ impl Estado {
                     (n, true) => format!("{n} elementos").into(),
                     (n, _) => format!("{n} carpetas").into(),
                 },
-                imagen: mini(g.estilo, &g.nombre, &g.carpetas),
+                imagen: svg(a_svg(&bordes(componer_cerrado(g, &g.carpetas).0, g.compacto), color, &[])),
             })
             .collect();
         poner(ui.get_grupos(), grupos, |x| ui.set_grupos(x));
@@ -529,13 +566,24 @@ impl Estado {
         let g = self.grupos.de(self.grupo);
         let suyas = g.map(|g| g.carpetas.clone()).filter(|c| !c.is_empty()).unwrap_or(ejemplo);
         let nombre = g.map_or("Grupo", |g| g.nombre.as_str());
-        let estilos = EstiloGrupo::TODOS
-            .iter()
-            .map(|e| vista(format!("{e:?}"), e.nombre(), mini(*e, nombre, &suyas), false))
-            .collect();
+        let linea = g.is_some_and(|g| g.linea);
+        let mini = |e| svg(a_svg(&componer_grupo(e, nombre, &suyas, linea).0, color, &[]));
+        let estilos = EstiloGrupo::TODOS.iter().map(|e| vista(format!("{e:?}"), e.nombre(), mini(*e), false)).collect();
         poner(ui.get_grupo_estilos(), estilos, |x| ui.set_grupo_estilos(x));
         ui.set_grupo_nombre(nombre.into());
         ui.set_grupo_estilo(g.map_or(0, |g| g.estilo as i32));
+        ui.set_grupo_compacto(g.is_some_and(|g| g.compacto));
+        ui.set_grupo_con_nombre(g.is_none_or(|g| !g.sin_nombre));
+        ui.set_grupo_linea(linea);
+        // Las dos mismas que se ven en el círculo, sin el círculo
+        for (linea, poner) in
+            [(false, Principal::set_grupo_icono as fn(&Principal, Image)), (true, Principal::set_grupo_icono_linea)]
+        {
+            let mut e = componer_grupo_compacto(None, &["A".into()], linea);
+            e.trazos.retain(|t| matches!(t, Trazo::Imagen { .. } | Trazo::Camino { .. }));
+            e.caja = Rect::new(14.0, 22.0, 44.0, 44.0);
+            poner(ui, svg(a_svg(&e, color, &[])));
+        }
         ui.set_grupo_accesos(g.is_some_and(|g| g.accesos));
         let lado = (18.0 * ui.window().scale_factor()).round() as i32;
         let (accesos, carpetas) = self.en_escritorio(lado).into_iter().partition(|c| es_acceso(&c.nombre));
@@ -639,11 +687,11 @@ fn conectar(ui: &Principal, estado: &Comun) {
         let n: usize = valor.parse().unwrap_or(0);
         match clave.as_str() {
             // Se arrastra: guarda como mucho cada 50 ms
-            "tamano" | "volumen" => {
-                if clave == "tamano" {
-                    ui.set_tamano(n as i32);
-                } else {
-                    ui.set_volumen(n as i32);
+            "tamano" | "volumen" | "bordes" => {
+                match clave.as_str() {
+                    "tamano" => ui.set_tamano(n as i32),
+                    "volumen" => ui.set_volumen(n as i32),
+                    _ => ui.set_bordes(n as i32),
                 }
                 let e2 = e.clone();
                 let e = e.borrow();
@@ -651,11 +699,21 @@ fn conectar(ui: &Principal, estado: &Comun) {
                     let debil = ui.as_weak();
                     e.aviso.start(TimerMode::SingleShot, Duration::from_millis(50), move || {
                         let ui = debil.unwrap();
-                        let (t, v) = (ui.get_tamano() as u8, ui.get_volumen() as u8);
-                        e2.borrow_mut().cambiar_ajustes(|a| (a.tamano, a.volumen) = (t, v));
+                        let (t, v, b) = (ui.get_tamano() as u8, ui.get_volumen() as u8, ui.get_bordes() as u8);
+                        let antes = e2.borrow().ajustes.bordes;
+                        e2.borrow_mut().cambiar_ajustes(|a| (a.tamano, a.volumen, a.bordes) = (t, v, b));
+                        // Las miniaturas de lo compacto cambian de forma
+                        if antes != b {
+                            e2.borrow().mostrar(&ui);
+                        }
                     });
                 }
                 return;
+            }
+            "carpeta" => {
+                let d = rfd::FileDialog::new().set_title("Elige la carpeta de tus proyectos").pick_folder();
+                let Some(ruta) = d.and_then(|r| r.to_str().map(String::from)) else { return };
+                e.borrow_mut().cambiar_ajustes(|a| a.carpeta_proyectos = ruta);
             }
             "ciudad" => {
                 ui.set_ciudad(valor.clone());
@@ -856,6 +914,9 @@ fn conectar(ui: &Principal, estado: &Comun) {
             let Some(g) = g.de_mut(id) else { return };
             match clave.as_str() {
                 "nombre" => g.nombre = valor.to_string(),
+                "compacto" => g.compacto = !g.compacto,
+                "nombre-a-la-vista" => g.sin_nombre = !g.sin_nombre,
+                "linea" => g.linea = valor == "1",
                 _ => g.estilo = EstiloGrupo::TODOS[valor.parse::<usize>().unwrap_or(0).min(3)],
             }
         });

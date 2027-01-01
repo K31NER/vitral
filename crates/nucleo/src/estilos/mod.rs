@@ -11,6 +11,7 @@ mod nuevos;
 mod orbita;
 mod paseo;
 mod pixel;
+mod trabajo;
 mod ventana;
 pub mod widget;
 

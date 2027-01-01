@@ -71,8 +71,32 @@ fn la_funda_sale_del_dibujo() {
         }
     }
     for e in EstiloGrupo::TODOS {
-        let g = componer_grupo(e, "x", &["a".into()]).0;
+        let g = componer_grupo(e, "x", &["a".into()], false).0;
         assert_eq!(funda(&g).is_some(), e != EstiloGrupo::Pila);
     }
     assert!(funda(&componer_abierto("x", &["a".into()]).0).is_some());
+}
+
+#[test]
+fn los_bordes_de_lo_compacto_se_regulan() {
+    let a = AjusteWidget { compacto: true, caratula: true, ..Default::default() };
+    let d = Datos { musica: Musica { caratula: true, ..Default::default() }, ..Default::default() };
+    let g = Grupo { compacto: true, ..Default::default() };
+    let mut todo: Vec<Escena> = Cual::TODOS.into_iter().map(|c| componer_widget(c, &a, false, &d).0).collect();
+    todo.push(componer_cerrado(&g, &["a".into()]).0);
+    for e in todo {
+        let antes = funda(&e).unwrap();
+        assert_eq!(con_bordes(e.clone(), REDONDO), e, "el círculo no cambia");
+        for radio in [0, 1, 15, 31] {
+            let x = con_bordes(e.clone(), radio);
+            let f = funda(&x).unwrap();
+            // Solo cambian las esquinas, y nada se redondea más de lo que estaba
+            assert_eq!((f.r, f.radio), (antes.r, antes.radio.min(radio.into())));
+            assert_eq!((x.caja, x.trazos.len()), (e.caja, e.trazos.len()));
+            let Trazo::Rect { radio: dentro, .. } = x.trazos[1] else { panic!("sin relleno") };
+            assert_eq!(dentro, (f.radio - 1.0).max(0.0));
+            // Ni el filo de la carátula se queda redondo
+            assert!(!x.trazos.iter().any(|t| matches!(t, Trazo::Circulo { r, .. } if *r > 31.0)));
+        }
+    }
 }

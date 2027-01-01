@@ -42,7 +42,7 @@ fn ancho_de(t: &str, alto: f32) -> f32 {
         .sum::<f32>()
         * alto
 }
-fn arco(x: f32, y: f32, r: f32, parte: f32, grosor: f32) -> Trazo {
+pub(super) fn arco(x: f32, y: f32, r: f32, parte: f32, grosor: f32) -> Trazo {
     if parte >= 1.0 {
         return Trazo::Circulo { x, y, r, relleno: false, grosor, color: Color::Detalle };
     }

@@ -63,11 +63,43 @@ fn solo_carpetas_directas_del_escritorio() {
 fn todos_los_estilos_caben_en_su_caja() {
     for e in EstiloGrupo::TODOS {
         for n in [0, 1, 2, 3, 4, 5, 9, 20] {
-            let (x, zonas) = componer_grupo(e, "Un nombre de grupo bastante largo", &nombres(n));
+            let (x, zonas) = componer_grupo(e, "Un nombre de grupo bastante largo", &nombres(n), false);
             revisar(&x, &format!("{e:?} con {n}"));
             assert_eq!(zonas.len(), if e == EstiloGrupo::Repisa { n } else { 0 });
         }
     }
+}
+
+#[test]
+fn compacto_con_nombre_y_cuantas_hay() {
+    let textos = |x: &Escena| -> Vec<String> {
+        x.trazos
+            .iter()
+            .filter_map(|t| if let Trazo::Texto { texto, .. } = t { Some(texto.clone()) } else { None })
+            .collect()
+    };
+    for (n, numero) in [(1, "1"), (11, "11"), (MAX_CARPETAS, "40")] {
+        let x = componer_grupo_compacto(Some("Proyectos varios"), &nombres(n), false);
+        revisar(&x, &format!("compacto con {n}"));
+        assert_eq!(textos(&x), [numero, "Proyectos varios"]);
+        let imagenes = x.trazos.iter().filter(|t| matches!(t, Trazo::Imagen { .. })).count();
+        assert_eq!(imagenes, 1, "una sola carpeta dibujada");
+    }
+    let vacio = componer_grupo_compacto(Some("Vacío"), &[], false);
+    assert_eq!(textos(&vacio), ["Vacío"]);
+}
+
+#[test]
+fn el_compacto_se_guarda_y_de_fabrica_esta_apagado() {
+    let d = carpeta("compacto");
+    let (g, _) = Grupos::cambiar(&d, |g| {
+        g.crear("A", &nombres(2));
+        g.crear("B", &nombres(1));
+        g.de_mut(2).unwrap().compacto = true;
+    })
+    .unwrap();
+    assert!(!g.de(1).unwrap().compacto);
+    assert_eq!(Grupos::leer(&d).unwrap().0, g);
 }
 
 fn revisar(x: &Escena, que: &str) {
@@ -149,7 +181,7 @@ fn imagen_de_la_mascota() {
 
 #[test]
 fn miniatura_del_grupo_en_svg() {
-    let s = a_svg(&componer_grupo(EstiloGrupo::Pila, "A", &nombres(5)).0, 0, &[]);
+    let s = a_svg(&componer_grupo(EstiloGrupo::Pila, "A", &nombres(5), false).0, 0, &[]);
     assert_eq!(s.matches("#ffd45e").count(), 3);
 }
 
@@ -197,4 +229,51 @@ fn donde_esta_cada_cosa() {
     for n in ["nota", "nota2", "ajena", "no.lnk"] {
         assert_eq!(ubicar(&l, n), None, "{n}");
     }
+}
+
+/// Cuántas imágenes y cuántas carpetas de línea se dibujan.
+fn dibujos(x: &Escena) -> (usize, usize) {
+    let cuenta = |f: fn(&Trazo) -> bool| x.trazos.iter().filter(|t| f(t)).count();
+    let linea = |t: &Trazo| matches!(t, Trazo::Camino { relleno: false, color: Color::Detalle, .. });
+    (cuenta(|t| matches!(t, Trazo::Imagen { .. })), cuenta(linea))
+}
+
+#[test]
+fn compacto_sin_nombre_mide_como_los_demas_widgets() {
+    let g = Grupo { nombre: "Proyectos".into(), compacto: true, sin_nombre: true, ..Default::default() };
+    let x = componer_cerrado(&g, &nombres(11)).0;
+    let a = AjusteWidget { compacto: true, ..Default::default() };
+    assert_eq!(x.caja, componer_widget(Cual::Limpieza, &a, false, &Datos::default()).0.caja);
+    revisar(&x, "compacto sin nombre");
+    let textos = x.trazos.iter().filter(|t| matches!(t, Trazo::Texto { .. })).count();
+    assert_eq!(textos, 1, "solo el número");
+    // Con nombre sigue como estaba, y fuera del compacto el nombre no se esconde
+    let con = componer_cerrado(&Grupo { sin_nombre: false, ..g.clone() }, &nombres(11)).0;
+    assert!(con.caja.w > x.caja.w && con.caja.h > x.caja.h);
+    let normal = componer_cerrado(&Grupo { compacto: false, ..g }, &nombres(11)).0;
+    assert!(normal.trazos.iter().any(|t| matches!(t, Trazo::Texto { texto, .. } if texto == "Proyectos")));
+}
+
+#[test]
+fn icono_de_linea_en_todos_los_modos() {
+    let dentro: Vec<String> = ["Clases", "GIA.lnk", "Otros", "Tesis"].map(String::from).into();
+    let hacer = |estilo, compacto, linea| {
+        dibujos(&componer_cerrado(&Grupo { estilo, compacto, linea, ..Default::default() }, &dentro).0)
+    };
+    // Lo de dentro que no es una carpeta conserva su icono
+    for (e, normal, linea) in [
+        (EstiloGrupo::Cuadricula, 4, (1, 3)),
+        (EstiloGrupo::Pila, 3, (1, 2)),
+        (EstiloGrupo::Capsula, 1, (0, 1)),
+        (EstiloGrupo::Repisa, 4, (1, 3)),
+    ] {
+        assert_eq!(hacer(e, false, false), (normal, 0), "{e:?}");
+        assert_eq!(hacer(e, false, true), linea, "{e:?}");
+        assert_eq!(hacer(e, true, false), (1, 0));
+        assert_eq!(hacer(e, true, true), (0, 1));
+    }
+    // Aunque lo primero sea un programa, el icono que representa al grupo es una carpeta
+    let g = Grupo { linea: true, estilo: EstiloGrupo::Capsula, ..Default::default() };
+    assert_eq!(dibujos(&componer_cerrado(&g, &["GIA.lnk".into()]).0), (0, 1));
+    assert_eq!(dibujos(&componer_cerrado(&g, &[]).0), (0, 0));
 }

@@ -1,6 +1,6 @@
 //! Qué guardan y qué enseñan los widgets.
 use crate::ajustes::{candado, guardar_toml, leer_toml};
-use crate::{Clima, Fecha, Fechas};
+use crate::{Borra, Clima, Fecha, Fechas, Proyecto, Resto, Sonido, tamano_corto};
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path, path::PathBuf};
 
@@ -16,17 +16,56 @@ pub enum Cual {
     Musica,
     Clima,
     Cuenta,
+    Limpieza,
+    Proyectos,
+    Sonido,
+    Bandeja,
 }
 
 impl Cual {
-    pub const TODOS: [Cual; 7] =
-        [Cual::Pendientes, Cual::Puertos, Cual::Equipo, Cual::Calendario, Cual::Musica, Cual::Clima, Cual::Cuenta];
+    pub const TODOS: [Cual; 11] = [
+        Cual::Pendientes,
+        Cual::Puertos,
+        Cual::Equipo,
+        Cual::Calendario,
+        Cual::Musica,
+        Cual::Clima,
+        Cual::Cuenta,
+        Cual::Limpieza,
+        Cual::Proyectos,
+        Cual::Sonido,
+        Cual::Bandeja,
+    ];
     /// Para los archivos y las órdenes entre programas.
     pub fn clave(self) -> &'static str {
-        ["pendientes", "puertos", "equipo", "calendario", "musica", "clima", "cuenta"][self as usize]
+        [
+            "pendientes",
+            "puertos",
+            "equipo",
+            "calendario",
+            "musica",
+            "clima",
+            "cuenta",
+            "limpieza",
+            "proyectos",
+            "sonido",
+            "bandeja",
+        ][self as usize]
     }
     pub fn nombre(self) -> &'static str {
-        ["Pendientes", "Puertos", "Equipo", "Calendario", "Música", "Clima", "Cuenta atrás"][self as usize]
+        [
+            "Pendientes",
+            "Puertos",
+            "Equipo",
+            "Calendario",
+            "Música",
+            "Clima",
+            "Cuenta atrás",
+            "Limpieza",
+            "Proyectos",
+            "Sonido",
+            "Bandeja",
+        ][self as usize]
     }
     /// Nombre y descripción de cada estilo.
     pub fn estilos(self) -> [(&'static str, &'static str); 4] {
@@ -72,6 +111,30 @@ impl Cual {
                 ("Anillo", "Se cierra durante el último mes."),
                 ("Píxel", "Los números del reloj Píxel."),
                 ("Cápsula", "La más cercana. Se abren todas."),
+            ],
+            Cual::Limpieza => [
+                ("Lista", "Cada proyecto y su escoba."),
+                ("Total", "Cuánto puedes recuperar, en grande."),
+                ("Barras", "Quién ocupa más, de un vistazo."),
+                ("Cápsula", "Cuánto sobra. Se abre la lista."),
+            ],
+            Cual::Proyectos => [
+                ("Lista", "Todos. Al tocar uno salen sus botones."),
+                ("Retomar", "Solo el último, en grande."),
+                ("Terminal", "Como la salida de un comando."),
+                ("Cápsula", "Cuántos quedan a medias."),
+            ],
+            Cual::Sonido => [
+                ("Deslizadores", "Una fila por programa."),
+                ("Mezclador", "Columnas, como una mesa de sonido."),
+                ("Rueda", "El volumen general. Gira la rueda."),
+                ("Cápsula", "El general a mano. Se abre el resto."),
+            ],
+            Cual::Bandeja => [
+                ("Lista", "Nombres completos y dónde soltar."),
+                ("Cajón", "Fichas en cuadrícula."),
+                ("Pila", "Papeles que arrastras de una vez."),
+                ("Cápsula", "Ocupa lo mínimo. También admite soltar."),
             ],
         }
     }
@@ -119,6 +182,10 @@ pub struct Widgets {
     musica: AjusteWidget,
     clima: AjusteWidget,
     cuenta: AjusteWidget,
+    limpieza: AjusteWidget,
+    proyectos: AjusteWidget,
+    sonido: AjusteWidget,
+    bandeja: AjusteWidget,
 }
 
 impl Widgets {
@@ -148,6 +215,10 @@ impl Widgets {
             Cual::Musica => &self.musica,
             Cual::Clima => &self.clima,
             Cual::Cuenta => &self.cuenta,
+            Cual::Limpieza => &self.limpieza,
+            Cual::Proyectos => &self.proyectos,
+            Cual::Sonido => &self.sonido,
+            Cual::Bandeja => &self.bandeja,
         }
     }
     pub fn de_mut(&mut self, c: Cual) -> &mut AjusteWidget {
@@ -159,6 +230,10 @@ impl Widgets {
             Cual::Musica => &mut self.musica,
             Cual::Clima => &mut self.clima,
             Cual::Cuenta => &mut self.cuenta,
+            Cual::Limpieza => &mut self.limpieza,
+            Cual::Proyectos => &mut self.proyectos,
+            Cual::Sonido => &mut self.sonido,
+            Cual::Bandeja => &mut self.bandeja,
         }
     }
 }
@@ -261,6 +336,25 @@ pub struct Datos {
     pub sobre_pausa: bool,
     pub ciudad: String,
     pub clima: Option<Clima>,
+    /// Del más reciente al más antiguo.
+    pub proyectos: Vec<Proyecto>,
+    /// El que enseña sus botones.
+    pub proyecto: Option<usize>,
+    /// Cuál enseña Retomar; da la vuelta al acabar.
+    pub retomar: usize,
+    /// Del que más ocupa al que menos.
+    pub restos: Vec<Resto>,
+    /// Lo que se está preguntando si se borra.
+    pub borra: Option<Borra>,
+    /// Qué está haciendo Limpieza, si está ocupada.
+    pub limpiando: Option<&'static str>,
+    pub sonido: Sonido,
+    /// Rutas completas.
+    pub bandeja: Vec<String>,
+    /// Ficha de la Bandeja bajo el ratón.
+    pub sobre_ficha: Option<usize>,
+    /// Se está arrastrando algo por encima de la Bandeja.
+    pub soltando: bool,
 }
 
 /// El número del círculo compacto; nada si no hay nada que contar.
@@ -269,6 +363,13 @@ pub fn insignia(c: Cual, d: &Datos) -> Option<String> {
         Cual::Pendientes => d.tareas.iter().filter(|t| !t.hecha).count(),
         Cual::Puertos => d.puertos.len(),
         Cual::Equipo => return d.equipo.medidas().first().map(|m| format!("{}%", m.1)),
+        Cual::Limpieza => {
+            let b: u64 = d.restos.iter().map(|r| r.bytes).sum();
+            return (b > 0).then(|| tamano_corto(b));
+        }
+        Cual::Proyectos => d.proyectos.iter().filter(|p| p.cambios > 0).count(),
+        Cual::Sonido => return d.sonido.canales.first().filter(|c| !c.mudo).map(|c| c.volumen.to_string()),
+        Cual::Bandeja => d.bandeja.len(),
         // Estos no llevan número encima
         _ => 0,
     };

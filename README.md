@@ -50,8 +50,8 @@ The interface is in Spanish only for now. This page gives the Spanish name of ea
   The folders **are not moved**: their path stays the same for your programs.
 
   Each group can also hold **shortcuts** to programs and websites, next to the folders: turn on «Aceptar accesos
-  directos» when editing it.
-- **Seven widgets**, each with four styles:
+  directos» when editing it. Its folders can use the Windows icon or a line icon in your color.
+- **Eleven widgets**, each with four styles:
   - **To-do** (Pendientes): a short list of tasks to check off, add and remove.
   - **Ports** (Puertos): the development servers you have open, with their project. One click opens them in the browser and
     the × closes the program, always asking first.
@@ -60,8 +60,15 @@ The interface is in Spanish only for now. This page gives the Spanish name of ea
   - **Music** (Música): what is playing in Windows, with its cover art and buttons to pause and change tracks.
   - **Weather** (Clima): now, the next few hours and the next few days in [your city](#weather-and-network-use).
   - **Countdown** (Cuenta atrás): the days left until your dates.
+  - **Cleanup** (Limpieza): how much space the folders your projects can rebuild take up (`target`, `node_modules`,
+    `.venv`). It [deletes them](#what-cleanup-deletes) after asking; clicking the name opens the project.
+  - **Projects** (Proyectos): your git repositories, with their branch and unsaved changes, and buttons to open them in
+    the editor or the terminal.
+  - **Sound** (Sonido): the volume of each program and the audio output.
+  - **Tray** (Bandeja): drop files here to keep them at hand and drag them out later. They stay where they are.
 - **Compact mode** (Modo compacto): each widget shrinks to a circle or a label with the essentials and expands when
-  clicked. Music can show the cover art and pause without being opened.
+  clicked. Music can show the cover art and pause without being opened. Groups can be compact too, with or without their
+  name, and a slider goes from a perfect square to a circle.
 - **Animations**: groups and widgets open and close with **Bounce** (Rebote), **Smooth** (Suave) or **Fade** (Fundido).
   They can be turned off.
 - **Your colors**: one for everything or one per widget, with five presets and a picker for any other. It can also follow
@@ -118,7 +125,7 @@ You need Rust, Python and [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 or
 cargo build --release --workspace
 python instalador\licencias.py target\LICENCIAS-DE-TERCEROS.txt
 ISCC.exe instalador\vitral.iss
-.\target\Vitral-0.4.0-instalador.exe
+.\target\Vitral-0.5.0-instalador.exe
 ```
 
 ## How to use it
@@ -192,6 +199,12 @@ If something goes wrong, this command shows everything again:
 Development servers (Node, Python, databases, Docker…) and programs that run from your folders. It leaves out Windows
 services and the ports the system hands out at random, from 49152 up. Docker ports are listed, but you close them from
 Docker. The list is checked every 10 seconds, and only while the widget is visible.
+
+## What Cleanup deletes
+
+Only `target`, `node_modules`, `.venv` and `venv`, and only when the file needed to create them again is next to them
+(`Cargo.toml`, `package.json`, `requirements.txt`…). It looks in the desktop or in the folder you choose in the panel. It
+always asks first, leaves alone whatever is in use and **deletes for good**: nothing goes to the Recycle Bin.
 
 ## Weather and network use
 

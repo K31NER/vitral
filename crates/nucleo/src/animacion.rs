@@ -1,5 +1,5 @@
 //! Cómo se abre y se cierra algo: una funda redondeada que crece de un sitio a otro.
-use crate::{Color, Escena, Rect, Trazo};
+use crate::{Color, Escena, Paso, Rect, Trazo};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -150,6 +150,48 @@ pub fn funda(e: &Escena) -> Option<Funda> {
         }
         _ => None,
     }
+}
+
+/// Algo compacto con las esquinas de `radio`; con `REDONDO` se queda como está.
+pub fn con_bordes(mut e: Escena, radio: u8) -> Escena {
+    let Some(f) = funda(&e).filter(|f| f32::from(radio) < f.radio) else { return e };
+    for t in &mut e.trazos {
+        match *t {
+            Trazo::Circulo { x, y, r, relleno, grosor, color } if r > f.radio - 1.5 => {
+                // Lo que se mete hacia dentro cada trazo se le quita a su esquina
+                let q = (f32::from(radio) - (f.radio - r)).max(0.0);
+                let d = Rect::new(x - r, y - r, 2.0 * r, 2.0 * r);
+                *t = if relleno {
+                    Trazo::Rect { r: d, radio: q, color }
+                } else {
+                    Trazo::Camino { pasos: marco(d, q), relleno, grosor, color }
+                };
+            }
+            _ => {}
+        }
+    }
+    for (t, menos) in e.trazos.iter_mut().zip([0.0, 1.0]) {
+        if let Trazo::Rect { radio: q, .. } = t {
+            *q = (f32::from(radio) - menos).max(0.0);
+        }
+    }
+    e
+}
+/// El contorno de un rectángulo con las esquinas de `q`.
+fn marco(r: Rect, q: f32) -> Vec<Paso> {
+    let (x, y, x2, y2) = (r.x, r.y, r.x + r.w, r.y + r.h);
+    let arco = |x, y| Paso::Arco { rx: q, ry: q, grande: false, horario: true, x, y };
+    let mut p = vec![Paso::Mover(x + q, y)];
+    for (linea, esquina) in
+        [((x2 - q, y), (x2, y + q)), ((x2, y2 - q), (x2 - q, y2)), ((x + q, y2), (x, y2 - q)), ((x, y + q), (x + q, y))]
+    {
+        p.push(Paso::Linea(linea.0, linea.1));
+        if q > 0.0 {
+            p.push(arco(esquina.0, esquina.1));
+        }
+    }
+    p.push(Paso::Cerrar);
+    p
 }
 
 /// El mismo fondo con otra forma. `borde` es lo que mide la línea de fuera.

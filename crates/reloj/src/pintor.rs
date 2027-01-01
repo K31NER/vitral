@@ -137,6 +137,9 @@ fn poner(x: f32, y: f32, giro: f32, k: f32) -> Matrix3x2 {
 
 /// Vuelve transparente lo que queda fuera de unas esquinas redondeadas, con el borde suave.
 fn redondear(px: &mut [u8], lado: u32, radio: f32) {
+    if radio < 0.5 {
+        return;
+    }
     let medio = lado as f32 / 2.0;
     let q = medio - radio;
     for (i, p) in px.as_chunks_mut::<4>().0.iter_mut().enumerate() {
@@ -577,6 +580,12 @@ mod pruebas {
     use super::*;
     use vitral_nucleo::*;
 
+    #[test]
+    fn cuadrado_puro_no_se_transparenta() {
+        let mut px = vec![200; 20 * 20 * 4];
+        redondear(&mut px, 20, 0.0);
+        assert!(px.iter().all(|c| *c == 200));
+    }
     #[test]
     fn esquinas_redondeadas() {
         let mut px = vec![200u8; 20 * 20 * 4];

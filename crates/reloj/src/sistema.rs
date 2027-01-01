@@ -79,7 +79,7 @@ fn programas() -> HashMap<u32, String> {
     m
 }
 
-fn ruta(pid: u32) -> Option<String> {
+pub fn ruta(pid: u32) -> Option<String> {
     let p = Proceso::abrir(pid, PROCESS_QUERY_LIMITED_INFORMATION).ok()?;
     let mut b = [0u16; 1024];
     let mut n = b.len() as u32;

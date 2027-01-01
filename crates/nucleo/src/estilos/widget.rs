@@ -1,7 +1,7 @@
 //! Las tarjetas de los widgets, su forma compacta y los aspectos de Pendientes, Puertos y Equipo.
-use super::nuevos;
+use super::{nuevos, trabajo};
 use crate::{
-    AjusteWidget, Alinear, Color, Cual, Datos, Escena, Letra, Paso, Puerto, Rect, Tarea, Trazo, escena::camino,
+    AjusteWidget, Alinear, Borra, Color, Cual, Datos, Escena, Letra, Paso, Puerto, Rect, Tarea, Trazo, escena::camino,
     insignia,
 };
 
@@ -18,6 +18,40 @@ pub enum Accion {
     /// Sitio en la lista guardada.
     QuitarFecha(usize),
     Musica(Orden),
+    /// Vuelve a medir lo que ocupan las carpetas de compilación.
+    Medir,
+    /// Abre la carpeta del proyecto.
+    VerResto(usize),
+    /// Pregunta; solo `BorrarSi` borra.
+    Borrar(Borra),
+    BorrarSi,
+    BorrarNo,
+    /// Enseña o esconde los botones de un proyecto.
+    Proyecto(usize),
+    Ir(usize, Ir),
+    /// El siguiente proyecto en Retomar.
+    Otro,
+    /// Se arrastra; el canal 0 es el general.
+    Volumen {
+        canal: usize,
+        de_pie: bool,
+    },
+    Subir(i8),
+    Silenciar(usize),
+    Salida(usize),
+    /// Se abre o se arrastra a otro sitio.
+    Archivo(usize),
+    /// Todos a la vez.
+    Archivos,
+    QuitarArchivo(usize),
+    Vaciar,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ir {
+    Editor,
+    Terminal,
+    Carpeta,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,14 +73,14 @@ pub(super) const RIEL: Color = Color::Fijo(0xffffff1c);
 
 /// Colores y letra de una tarjeta.
 pub(super) struct Papel {
-    tinta: Color,
-    tenue: Color,
+    pub tinta: Color,
+    pub tenue: Color,
     casilla: Color,
     marca: Color,
     palomita: Color,
-    letra: Letra,
+    pub letra: Letra,
     titulo: Letra,
-    alto: f32,
+    pub alto: f32,
 }
 pub(super) const MAS: &str = "M8 14H20M14 8V20";
 pub(super) const CRUZ: &str = "M10 10L18 18M18 10L10 18";
@@ -73,7 +107,7 @@ const NOTA: Papel = Papel {
     titulo: Letra::Nota,
     alto: 17.0,
 };
-const TERMINAL: Papel = Papel { letra: Letra::Mono, titulo: Letra::Mono, alto: 16.0, ..OSCURO };
+pub(super) const TERMINAL: Papel = Papel { letra: Letra::Mono, titulo: Letra::Mono, alto: 16.0, ..OSCURO };
 
 /// Va colocando cosas de arriba abajo entre `x` y `x + w`.
 pub(super) struct Hoja<'a> {
@@ -212,7 +246,7 @@ impl Hoja<'_> {
         self.quedan(v.len());
     }
 
-    fn barra(&mut self, parte: f32) {
+    pub fn barra(&mut self, parte: f32) {
         let r = Rect::new(self.x, self.y, self.w, 7.0);
         self.t.push(Trazo::Rect { r, radio: 3.5, color: RIEL });
         if parte > 0.0 {
@@ -266,6 +300,12 @@ pub(super) fn icono(c: Cual, k: f32, x: f32, y: f32, color: Color) -> Vec<Trazo>
         }
         Cual::Clima => nuevos::LINEA_CLAROS,
         Cual::Cuenta => "M6 3H18M6 21H18M7.5 3C7.5 9 16.5 15 16.5 21M16.5 3C16.5 9 7.5 15 7.5 21",
+        Cual::Limpieza => trabajo::ESCOBA,
+        Cual::Proyectos => {
+            "M6 8.5V15.5M6 8.5A2.5 2.5 0 1 0 6 3.5A2.5 2.5 0 0 0 6 8.5ZM6 20.5A2.5 2.5 0 1 0 6 15.5A2.5 2.5 0 0 0 6 20.5ZM18 8.5A2.5 2.5 0 1 0 18 3.5A2.5 2.5 0 0 0 18 8.5ZM18 8.5C18 13 6 11 6 15.5"
+        }
+        Cual::Sonido => trabajo::ALTAVOZ,
+        Cual::Bandeja => "M3 13V18A2 2 0 0 0 5 20H19A2 2 0 0 0 21 18V13M3 13H8L9.5 16H14.5L16 13H21M3 13L6 5H18L21 13",
     };
     vec![Trazo::Camino { pasos: camino(d, k, x, y), relleno: false, grosor: 2.0 * k, color }]
 }
@@ -359,6 +399,9 @@ pub fn componer_widget(c: Cual, a: &AjusteWidget, abierto: bool, d: &Datos) -> (
     }
     if let Cual::Calendario | Cual::Musica | Cual::Clima | Cual::Cuenta = c {
         return nuevos::componer(c, a.estilo, abierto, d);
+    }
+    if let Cual::Limpieza | Cual::Proyectos | Cual::Sonido | Cual::Bandeja = c {
+        return trabajo::componer(c, a.estilo, abierto, d);
     }
     let medidas = d.equipo.medidas();
     let n = medidas.len() as f32;

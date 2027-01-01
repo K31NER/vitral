@@ -48,8 +48,8 @@ nativo, escrito en Rust y dibujado sin navegador: solo se redibuja cuando cambia
   Las carpetas **no se mueven**: su ruta sigue siendo la misma para tus programas.
 
   Cada grupo puede tener también **accesos directos** a programas y páginas web, junto a las carpetas: enciende
-  «Aceptar accesos directos» al editarlo.
-- **Siete widgets**, cada uno con cuatro estilos:
+  «Aceptar accesos directos» al editarlo. Sus carpetas pueden llevar el icono de Windows o uno de línea con tu color.
+- **Once widgets**, cada uno con cuatro estilos:
   - **Pendientes**: una lista corta de tareas para marcar, añadir y quitar.
   - **Puertos**: los servidores de desarrollo que tienes abiertos, con su proyecto. Un clic los abre en el navegador y la
     × cierra el programa, siempre preguntando antes.
@@ -58,8 +58,15 @@ nativo, escrito en Rust y dibujado sin navegador: solo se redibuja cuando cambia
   - **Música**: lo que suena en Windows, con su carátula y los botones para pausar y cambiar de canción.
   - **Clima**: ahora, las próximas horas y los próximos días en [tu ciudad](#clima-y-conexión).
   - **Cuenta atrás**: los días que faltan para tus fechas.
+  - **Limpieza**: cuánto ocupan las carpetas que tus proyectos pueden volver a crear (`target`, `node_modules`, `.venv`).
+    Las [borra](#qué-borra-limpieza) después de preguntar; al tocar el nombre se abre el proyecto.
+  - **Proyectos**: tus repositorios de git, con su rama y los cambios sin guardar, y botones para abrirlos en el editor o
+    en la terminal.
+  - **Sonido**: el volumen de cada programa y la salida de audio.
+  - **Bandeja**: suelta aquí archivos para tenerlos a mano y arrástralos fuera después. No se mueven de su sitio.
 - **Modo compacto**: cada widget se queda en un círculo o una etiqueta con lo esencial y se despliega al tocarlo. El de
-  Música puede enseñar la carátula y pausar sin abrirse.
+  Música puede enseñar la carátula y pausar sin abrirse. Los grupos también pueden ser compactos, con o sin nombre, y un
+  deslizador lleva los bordes de cuadrado puro a círculo.
 - **Animaciones**: los grupos y los widgets se abren y se cierran con **Rebote**, **Suave** o **Fundido**. Se pueden
   quitar.
 - **Color a tu gusto**: uno para todo o uno por widget, con cinco listos y un selector para elegir cualquier otro. También
@@ -115,7 +122,7 @@ Necesitas Rust, Python e [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 o p
 cargo build --release --workspace
 python instalador\licencias.py target\LICENCIAS-DE-TERCEROS.txt
 ISCC.exe instalador\vitral.iss
-.\target\Vitral-0.4.0-instalador.exe
+.\target\Vitral-0.5.0-instalador.exe
 ```
 
 ## Cómo se usa
@@ -188,6 +195,12 @@ Si algo falla, este comando vuelve a mostrarlo todo:
 Los servidores de desarrollo (Node, Python, bases de datos, Docker…) y los programas que se ejecutan desde tus carpetas.
 Deja fuera los servicios de Windows y los puertos que el sistema reparte al azar, del 49152 en adelante. Los de Docker se
 ven, pero se cierran desde Docker. La lista se revisa cada 10 segundos y solo mientras el widget está visible.
+
+## Qué borra Limpieza
+
+Solo `target`, `node_modules`, `.venv` y `venv`, y solo si al lado está el archivo que permite volver a crearlas
+(`Cargo.toml`, `package.json`, `requirements.txt`…). Busca en el escritorio o en la carpeta que elijas en el panel. Siempre
+pregunta antes, no toca lo que esté en uso y **borra para siempre**: nada va a la Papelera.
 
 ## Clima y conexión
 

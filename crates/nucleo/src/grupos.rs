@@ -31,6 +31,12 @@ pub struct Grupo {
     pub nombre: String,
     pub estilo: EstiloGrupo,
     pub bloqueado: bool,
+    /// Un círculo con el nombre debajo, en vez de su estilo.
+    pub compacto: bool,
+    /// En compacto, solo el círculo.
+    pub sin_nombre: bool,
+    /// Carpetas de línea, como los iconos de los widgets, en vez de las de Windows.
+    pub linea: bool,
     pub posicion: Option<(f32, f32)>,
     /// Si admite accesos directos además de carpetas.
     pub accesos: bool,

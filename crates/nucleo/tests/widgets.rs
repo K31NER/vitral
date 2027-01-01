@@ -43,6 +43,37 @@ fn datos(tareas: usize, puertos: usize) -> Datos {
             dias: (0..4).map(|i| (i, -12)).collect(),
             ..Default::default()
         }),
+        proyectos: (0..puertos)
+            .map(|i| Proyecto {
+                nombre: format!("{i} {largo}"),
+                ruta: largo.into(),
+                rama: largo.into(),
+                cambios: i * 400,
+                minutos: i as u64 * 900,
+            })
+            .collect(),
+        proyecto: (puertos > 1).then_some(1),
+        retomar: 7,
+        restos: (0..puertos)
+            .map(|i| Resto {
+                nombre: format!("{i} {largo}"),
+                ruta: largo.into(),
+                lenguaje: [Lenguaje::Rust, Lenguaje::JavaScript, Lenguaje::Python][i % 3],
+                bytes: (i as u64) << 38,
+            })
+            .collect(),
+        borra: [None, Some(Borra::Uno(0)), Some(Borra::Todo)][puertos % 3],
+        limpiando: (puertos == 5).then_some("Midiendo…"),
+        sonido: Sonido {
+            canales: (0..puertos)
+                .map(|i| Canal { nombre: largo.into(), volumen: (i * 40 % 101) as u8, mudo: i % 2 == 1 })
+                .collect(),
+            salidas: (0..puertos.min(7)).map(|_| largo.into()).collect(),
+            salida: 0,
+        },
+        bandeja: (0..puertos).map(|i| format!(r"C:\{i} {largo}.png")).collect(),
+        sobre_ficha: Some(0),
+        soltando: puertos == 2,
     }
 }
 // Un viernes
@@ -342,7 +373,22 @@ fn clima_dice_que_le_falta() {
 fn claves_distintas() {
     let mut v = Cual::TODOS.map(Cual::clave).to_vec();
     v.dedup();
-    assert_eq!(v, ["pendientes", "puertos", "equipo", "calendario", "musica", "clima", "cuenta"]);
+    assert_eq!(
+        v,
+        [
+            "pendientes",
+            "puertos",
+            "equipo",
+            "calendario",
+            "musica",
+            "clima",
+            "cuenta",
+            "limpieza",
+            "proyectos",
+            "sonido",
+            "bandeja"
+        ]
+    );
 }
 
 #[test]

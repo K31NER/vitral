@@ -109,3 +109,13 @@ fn color_de_windows() {
     Ajustes::cambiar(&d, |a| a.color_windows = true).unwrap();
     assert!(Ajustes::leer(&d).unwrap().0.color_windows);
 }
+
+#[test]
+fn los_bordes_empiezan_en_circulo_y_no_se_salen() {
+    let c = carpeta("bordes");
+    assert_eq!(Ajustes::leer(&c).unwrap().0.bordes, vitral_nucleo::REDONDO);
+    Ajustes::cambiar(&c, |a| a.bordes = 0).unwrap();
+    assert_eq!(Ajustes::leer(&c).unwrap().0.bordes, 0);
+    Ajustes::cambiar(&c, |a| a.bordes = 200).unwrap();
+    assert_eq!(Ajustes::leer(&c).unwrap().0.bordes, vitral_nucleo::REDONDO);
+}
