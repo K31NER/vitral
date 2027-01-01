@@ -171,7 +171,9 @@ mod pruebas {
             e = DROPEFFECT_MOVE | DROPEFFECT_COPY;
             d.Drop(&datos, teclas, p, &mut e).unwrap();
             assert_eq!(e, DROPEFFECT_COPY);
-            assert_eq!(recoger(), std::slice::from_ref(&archivo));
+            // Windows puede devolver la ruta larga de una corta (`RUNNER~1`)
+            let ruta = |r: &String| std::fs::canonicalize(r).unwrap();
+            assert_eq!(recoger().iter().map(ruta).collect::<Vec<_>>(), [ruta(&archivo)]);
             assert!(recoger().is_empty() && std::path::Path::new(&archivo).exists());
             CoTaskMemFree(Some(id.cast()));
             std::fs::remove_dir_all(carpeta).unwrap();
